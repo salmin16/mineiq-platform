@@ -60,7 +60,6 @@ function WorkspacePage() {
   const [project, setProject] = useState('none')
   const [level, setLevel] = useState<(typeof LEVELS)[number]>('Intermediate')
 
-  // Keep the editor in sync when the query changes via navigation (e.g. example links).
   const [syncedQ, setSyncedQ] = useState(q)
   if (q !== syncedQ) {
     setSyncedQ(q)
@@ -275,19 +274,31 @@ function IntakeView({
   level: string
   project?: (typeof SAMPLE_PROJECTS)[number]
 }) {
-  // A selected project supplies the jurisdiction only if the question doesn't name one.
   const jurisdiction = result.jurisdiction ?? project?.country ?? null
   const jurisdictionSource = result.jurisdiction
     ? 'stated in your question'
     : project
       ? `from project “${project.name}”`
       : null
-  const missing = jurisdiction
-    ? result.missing.filter((m) => !m.startsWith('Project country'))
-    : result.missing
-  const relatedCalcs = CALCULATORS.filter((c) =>
-    result.matches.slice(0, 3).some((m) => m.specialist.id === c.specialistId),
+
+  const missing = useMemo(
+    () =>
+      jurisdiction
+        ? result.missing.filter((m) => !m.startsWith('Project country'))
+        : result.missing,
+    [jurisdiction, result.missing],
   )
+
+  const relatedCalcs = useMemo(
+    () =>
+      CALCULATORS.filter((c) =>
+        result.matches
+          .slice(0, 3)
+          .some((m) => m.specialist.id === c.specialistId),
+      ),
+    [result.matches],
+  )
+
   const envName = ENVIRONMENTS.find((e) => e.id === environment)?.shortName
   const specialistName = result.primary?.specialist.name
 
@@ -296,7 +307,8 @@ function IntakeView({
   const [isAnalysing, setIsAnalysing] = useState(false)
 
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    const timeoutId = window.setTimeout(() => controller.abort(), 25000)
 
     async function fetchIntelligence() {
       setIsAnalysing(true)
@@ -315,6 +327,7 @@ function IntakeView({
         const res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
           method: 'POST',
           headers,
+          signal: controller.signal,
           body: JSON.stringify({
             prompt: query,
             environment: envName || 'Central Intelligence Workspace',
@@ -331,52 +344,52 @@ function IntakeView({
           }),
         })
 
-        const data = await res.json()
+        const rawText = await res.text()
+        let data: { reply?: string; error?: string; message?: string } = {}
+        try {
+          data = JSON.parse(rawText)
+        } catch {
+          data = { error: rawText || `HTTP ${res.status}` }
+        }
+
         if (!res.ok) {
           throw new Error(
-            data?.error || `Analysis request failed with status ${res.status}.`,
+            data?.error ||
+              data?.message ||
+              `Analysis request failed with status ${res.status}.`,
           )
         }
 
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setAiReply(
             String(data?.reply || '').trim() ||
               'No response text was returned by the intelligence engine.',
           )
         }
       } catch (err) {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setAiError(
             err instanceof Error
               ? err.message
               : 'Unable to reach MINEIQ intelligence engine.',
           )
+        } else if (err instanceof DOMException && err.name === 'AbortError') {
+          setAiError(
+            'The request timed out after 25 seconds. Check your internet connection and verify mineiq-analyse in Supabase Edge Functions.',
+          )
         }
       } finally {
-        if (!cancelled) {
-          setIsAnalysing(false)
-        }
+        window.clearTimeout(timeoutId)
+        setIsAnalysing(false)
       }
     }
 
     void fetchIntelligence()
     return () => {
-      cancelled = true
+      window.clearTimeout(timeoutId)
+      controller.abort()
     }
-  }, [
-    query,
-    envName,
-    specialistName,
-    jurisdiction,
-    result.commodity,
-    result.kind,
-    result.edse,
-    result.safetyCritical,
-    project?.commodity,
-    project?.method,
-    level,
-    missing,
-  ])
+  }, [query, envName, specialistName, jurisdiction, level, project?.id])
 
   return (
     <section
