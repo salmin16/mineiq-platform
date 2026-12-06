@@ -1,0 +1,189 @@
+@import 'tailwindcss' source('../');
+
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+body {
+  @apply m-0;
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code {
+  font-family: var(--font-mono-data);
+}
+
+:root {
+  --font-body: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-heading: 'Fraunces', ui-serif, Georgia, serif;
+  --font-mono-data: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --content-width: 76rem;
+  --reading-width: 42rem;
+  /* Light content surfaces: warm light grey and white */
+  --background: oklch(0.972 0.004 85);
+  --foreground: oklch(0.215 0.007 65);
+  --card: oklch(0.995 0.002 85);
+  --card-foreground: oklch(0.215 0.007 65);
+  --popover: oklch(0.995 0.002 85);
+  --popover-foreground: oklch(0.215 0.007 65);
+  /* Graphite primary */
+  --primary: oklch(0.255 0.008 65);
+  --primary-foreground: oklch(0.97 0.006 85);
+  --secondary: oklch(0.935 0.006 85);
+  --secondary-foreground: oklch(0.255 0.008 65);
+  --muted: oklch(0.945 0.005 85);
+  --muted-foreground: oklch(0.49 0.012 70);
+  --accent: oklch(0.93 0.025 85);
+  --accent-foreground: oklch(0.255 0.008 65);
+  /* Refined gold accent */
+  --gold: oklch(0.735 0.105 80);
+  --gold-strong: oklch(0.62 0.11 75);
+  --gold-soft: oklch(0.94 0.035 85);
+  --gold-foreground: oklch(0.2 0.02 70);
+  /* Graphite surfaces (hero, sidebar) */
+  --graphite: oklch(0.2 0.006 65);
+  --graphite-2: oklch(0.245 0.007 65);
+  --graphite-3: oklch(0.31 0.008 65);
+  --graphite-foreground: oklch(0.93 0.006 85);
+  --success: oklch(0.58 0.11 150);
+  --warning: oklch(0.7 0.14 65);
+  --destructive: oklch(0.56 0.19 28);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.9 0.006 85);
+  --input: oklch(0.88 0.007 85);
+  --ring: oklch(0.735 0.105 80);
+  --chart-1: oklch(0.62 0.11 75);
+  --chart-2: oklch(0.4 0.01 65);
+  --chart-3: oklch(0.55 0.08 230);
+  --chart-4: oklch(0.6 0.1 150);
+  --chart-5: oklch(0.58 0.15 30);
+  --radius: 0.5rem;
+  --sidebar: oklch(0.2 0.006 65);
+  --sidebar-foreground: oklch(0.86 0.008 85);
+  --sidebar-primary: oklch(0.735 0.105 80);
+  --sidebar-primary-foreground: oklch(0.2 0.02 70);
+  --sidebar-accent: oklch(0.27 0.008 65);
+  --sidebar-accent-foreground: oklch(0.97 0.006 85);
+  --sidebar-border: oklch(0.3 0.008 65);
+  --sidebar-ring: oklch(0.735 0.105 80);
+}
+
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-display: var(--font-heading);
+  --font-data: var(--font-mono-data);
+  --color-gold: var(--gold);
+  --color-gold-strong: var(--gold-strong);
+  --color-gold-soft: var(--gold-soft);
+  --color-gold-foreground: var(--gold-foreground);
+  --color-graphite: var(--graphite);
+  --color-graphite-2: var(--graphite-2);
+  --color-graphite-3: var(--graphite-3);
+  --color-graphite-foreground: var(--graphite-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --container-content: var(--content-width);
+  --container-reading: var(--reading-width);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer base {
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+    font-optical-sizing: auto;
+    letter-spacing: -0.015em;
+  }
+}
+
+@layer utilities {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .eyebrow {
+    font-family: var(--font-mono-data);
+    font-size: 0.7rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+  /* Faint survey-grid texture for graphite surfaces */
+  .survey-grid {
+    background-image:
+      linear-gradient(to right, oklch(1 0 0 / 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, oklch(1 0 0 / 0.045) 1px, transparent 1px);
+    background-size: 48px 48px;
+  }
+  .contour-lines {
+    background-image: repeating-radial-gradient(
+      circle at 82% 18%,
+      transparent 0 22px,
+      oklch(0.735 0.105 80 / 0.07) 22px 23px
+    );
+  }
+  .rise {
+    animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rise {
+      animation: none;
+    }
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
