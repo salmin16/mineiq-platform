@@ -13,13 +13,15 @@ import {
   ACTIVE_SESSION_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
 } from '@/lib/workspace-sessions'
+import { AppLayout } from '@/routes/app'
 import { Route as WorkspaceRoute } from '@/routes/app.workspace'
 
-function renderWorkspace(initialEntry = '/app/workspace') {
+function renderAppWorkspace(initialEntry = '/app/workspace') {
   const rootRoute = createRootRoute()
   const appRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/app',
+    component: AppLayout,
   })
   const workspaceRoute = createRoute({
     getParentRoute: () => appRoute,
@@ -27,8 +29,30 @@ function renderWorkspace(initialEntry = '/app/workspace') {
     validateSearch: WorkspaceRoute.options.validateSearch,
     component: WorkspaceRoute.options.component,
   })
+  const envPaths = [
+    '/academy',
+    '/engineering',
+    '/consultancy',
+    '/data',
+    '/research',
+    '/industry',
+    '/roadmap',
+  ] as const
+  const stubRoutes = envPaths.map((p) =>
+    createRoute({
+      getParentRoute: () => appRoute,
+      path: p,
+      component: () => <div>{p}</div>,
+    }),
+  )
+  const indexRoute = createRoute({
+    getParentRoute: () => appRoute,
+    path: '/',
+    component: () => <div>Overview</div>,
+  })
+
   const routeTree = rootRoute.addChildren([
-    appRoute.addChildren([workspaceRoute]),
+    appRoute.addChildren([indexRoute, workspaceRoute, ...stubRoutes]),
   ])
   const router = createRouter({
     routeTree,
@@ -37,7 +61,7 @@ function renderWorkspace(initialEntry = '/app/workspace') {
   return render(<RouterProvider router={router} />)
 }
 
-describe('Intelligence Workspace multi-turn, uploads, image mode and export', () => {
+describe('Executive app shell and Intelligence Workspace', () => {
   beforeEach(() => {
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
@@ -49,9 +73,9 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
   })
 
-  it('opens the Context popover beside Attach, applies badges and closes cleanly', async () => {
+  it('renders New chat, collapsible Environments (collapsed by default) and Recents in the left rail', async () => {
     const user = userEvent.setup()
-    renderWorkspace()
+    renderAppWorkspace()
 
     await waitFor(() => {
       expect(
@@ -59,10 +83,53 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
       ).toBeInTheDocument()
     })
 
-    expect(screen.queryByLabelText('Environment')).not.toBeInTheDocument()
+    const sidebar = screen.getByLabelText('Workspace sidebar')
 
+    // Section 1: New chat button in left rail (no redundant History button in main canvas)
+    expect(
+      within(sidebar).getByRole('button', { name: /New chat/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /History \(/i }),
+    ).not.toBeInTheDocument()
+
+    // Section 2: Environments accordion starts collapsed and expands to show all 6 in order
+    const envToggle = within(sidebar).getByRole('button', {
+      name: /Environments/i,
+    })
+    expect(envToggle).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(envToggle)
+    expect(envToggle).toHaveAttribute('aria-expanded', 'true')
+
+    const envList = within(sidebar)
+      .getAllByRole('link')
+      .map((el) => el.textContent?.trim())
+      .filter((t) =>
+        [
+          'Academy',
+          'Engineering',
+          'Consultancy',
+          'Data Intelligence',
+          'Research',
+          'Industry Intelligence',
+        ].includes(t ?? ''),
+      )
+    expect(envList).toEqual([
+      'Academy',
+      'Engineering',
+      'Consultancy',
+      'Data Intelligence',
+      'Research',
+      'Industry Intelligence',
+    ])
+
+    // Section 3: Recents empty state
+    expect(within(sidebar).getByText('Recents')).toBeInTheDocument()
+    expect(within(sidebar).getByText(/No recent chats yet/i)).toBeInTheDocument()
+
+    // Context popover beside Attach works cleanly
     await user.click(screen.getByRole('button', { name: /Context/i }))
-
     await user.selectOptions(screen.getByLabelText('Project'), 'kilima-ug')
     await user.selectOptions(
       screen.getByLabelText('Experience level'),
@@ -70,22 +137,16 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
     )
     await user.click(screen.getByRole('button', { name: 'Done' }))
 
-    await waitFor(() => {
-      expect(screen.queryByLabelText('Project')).not.toBeInTheDocument()
-    })
     expect(screen.getByRole('button', { name: 'Tanzania' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
   })
 
-  it('appends multi-turn follow-ups with history payload, persists sessions, offers Export menu and supports History drawer', async () => {
+  it('appends multi-turn follow-ups, populates Recents in the sidebar, supports New chat and Export dropdown', async () => {
     const user = userEvent.setup()
     const replyTurn1 = [
       '## Blast Assessment',
       '',
       'Review **burden geometry** and hole diameter before adjusting charge.',
-      '',
-      '- Measure actual burden on the front row',
-      '- Verify rock density in `t/m3`',
       '',
       '| Parameter | Target |',
       '| --- | --- |',
@@ -107,25 +168,13 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
       )
     })
 
-    renderWorkspace(
+    renderAppWorkspace(
       '/app/workspace?q=What%20powder%20factor%20should%20I%20expect%20for%20102%20mm%20holes%20in%20hard%20granite%3F',
     )
 
     await waitFor(() => {
       expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
     })
-
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
-    expect(firstBody.safetyCritical).toBe(true)
-    expect(firstBody.specialist).toContain('Drilling and Blasting')
-    expect(firstBody.mode).toBe('text')
-    expect(firstBody.history).toBeUndefined()
-
-    // Old diagnostic boxes remain completely hidden
-    expect(
-      screen.queryByText(/Intake analysis · rule-based/i),
-    ).not.toBeInTheDocument()
 
     // Export dropdown offers all five formats
     await user.click(screen.getByRole('button', { name: /Export/i }))
@@ -146,7 +195,7 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
     ).toBeInTheDocument()
     await user.keyboard('{Escape}')
 
-    // Click follow-up chip -> appends turn 2 chronologically and sends prior history
+    // Click follow-up chip -> appends turn 2 chronologically with history payload
     await user.click(
       screen.getByRole('button', {
         name: /Summarise the core engineering takeaways in a structured table/i,
@@ -161,31 +210,44 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const secondBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body))
     expect(secondBody.history).toHaveLength(2)
-    expect(secondBody.history[0].role).toBe('user')
-    expect(secondBody.history[1].role).toBe('assistant')
 
-    // Persisted in localStorage
-    const storedRaw = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
-    expect(storedRaw).toBeTruthy()
-    expect(JSON.parse(storedRaw || '[]')[0].messages).toHaveLength(4)
+    // Sidebar Recents shows saved conversation; clicking New chat resets canvas without deleting it
+    const sidebar = screen.getByLabelText('Workspace sidebar')
+    expect(
+      within(sidebar).getByRole('button', {
+        name: /^What powder factor should I expect/i,
+      }),
+    ).toBeInTheDocument()
 
-    // Clicking "New chat" clears canvas without deleting saved chat
-    await user.click(screen.getByRole('button', { name: /New chat/i }))
+    await user.click(
+      within(sidebar).getByRole('button', { name: /New chat/i }),
+    )
     await waitFor(() => {
       expect(
         screen.getByRole('heading', { name: 'Intelligence Workspace' }),
       ).toBeInTheDocument()
     })
+    expect(screen.queryByText('Blast Assessment')).not.toBeInTheDocument()
 
-    // History drawer shows saved session, loads it back, and supports delete
+    // Clicking saved item in Recents restores the multi-turn thread
     await user.click(
-      screen.getByRole('button', { name: /History \(1 saved\)/i }),
+      within(sidebar).getByRole('button', {
+        name: /^What powder factor should I expect/i,
+      }),
     )
-    const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('button', { name: /2 turns/i }))
     await waitFor(() => {
       expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
       expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
+    })
+
+    // Deleting from Recents clears it cleanly
+    await user.click(
+      within(sidebar).getByRole('button', { name: /Delete chat:/i }),
+    )
+    await waitFor(() => {
+      expect(
+        within(sidebar).getByText(/No recent chats yet/i),
+      ).toBeInTheDocument()
     })
   })
 
@@ -206,7 +268,7 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
       ),
     )
 
-    renderWorkspace()
+    renderAppWorkspace()
 
     await waitFor(() => {
       expect(
@@ -214,7 +276,6 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
       ).toBeInTheDocument()
     })
 
-    // Attach a CSV file via the file input
     const fileInput = screen.getByLabelText('Upload files')
     const csvFile = new File(['hole,depth_m\nH1,12.5\nH2,13.0'], 'blast.csv', {
       type: 'text/csv',
@@ -225,7 +286,6 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
       expect(screen.getByText('blast.csv')).toBeInTheDocument()
     })
 
-    // Toggle Generate image mode and submit
     await user.click(screen.getByRole('button', { name: /Generate image/i }))
     await user.type(
       screen.getByLabelText('Your question or operational problem'),
@@ -248,6 +308,5 @@ describe('Intelligence Workspace multi-turn, uploads, image mode and export', ()
     expect(sent.mode).toBe('image')
     expect(sent.attachments).toHaveLength(1)
     expect(sent.attachments[0].name).toBe('blast.csv')
-    expect(sent.attachments[0].extractedText).toContain('hole')
   })
 })

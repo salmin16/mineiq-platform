@@ -10,17 +10,13 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
-  History,
   Image as ImageIcon,
   Loader2,
-  MessageSquare,
   Paperclip,
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
-  SquarePen,
-  Trash2,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -40,16 +36,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { ENVIRONMENTS } from '@/config/environments'
 import { SPECIALISTS } from '@/config/specialists'
-import { EXAMPLE_PROMPTS, SAMPLE_PROJECTS } from '@/fixtures'
+import { SAMPLE_PROJECTS } from '@/fixtures'
 import { logActivity } from '@/lib/activity'
 import { KIND_LABEL, analyseQuery, type IntakeResult } from '@/lib/intake'
 import { SUPABASE_URL, getSupabaseFunctionHeaders } from '@/lib/supabase'
@@ -74,10 +64,7 @@ import {
 import {
   DEFAULT_WORKSPACE_CONTEXT,
   EXPERIENCE_LEVELS,
-  countUserTurns,
   createId,
-  deleteWorkspaceSession,
-  formatSessionTime,
   generateSessionTitle,
   loadSessions,
   setActiveWorkspaceSessionId,
@@ -184,10 +171,9 @@ export function WorkspacePage() {
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [isParsingFiles, setIsParsingFiles] = useState(false)
   const [imageMode, setImageMode] = useState(false)
-  const [context, setContext] = useState<WorkspaceContextSnapshot>(
+  const [draftContext, setDraftContext] = useState<WorkspaceContextSnapshot>(
     DEFAULT_WORKSPACE_CONTEXT,
   )
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null)
   const [pendingMode, setPendingMode] = useState<'text' | 'image'>('text')
   const [stageIndex, setStageIndex] = useState(0)
@@ -196,6 +182,7 @@ export function WorkspacePage() {
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null)
   const handledUrlQueryRef = useRef<string | null>(null)
 
+  const context = activeSession ? activeSession.context : draftContext
   const isAnalysing =
     pendingSessionId !== null && pendingSessionId === activeSession?.id
 
@@ -559,7 +546,7 @@ export function WorkspacePage() {
     sendMessageRef.current = sendMessage
   }, [sendMessage])
 
-  // Support deep links from Dashboard (/app/workspace?q=...) without re-sending on reload
+  // Support deep links from Overview (/app/workspace?q=...) without re-sending on reload
   useEffect(() => {
     if (!q || handledUrlQueryRef.current === q) return
     handledUrlQueryRef.current = q
@@ -582,41 +569,6 @@ export function WorkspacePage() {
     })
   }
 
-  const handleNewChat = () => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    setPendingSessionId(null)
-    setDraft('')
-    setAttachments([])
-    setImageMode(false)
-    setActiveWorkspaceSessionId(null)
-    setHistoryOpen(false)
-    void navigate({ search: { q: undefined }, replace: true })
-  }
-
-  const handleSelectSession = (session: ConversationSession) => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    setPendingSessionId(null)
-    setAttachments([])
-    setImageMode(false)
-    setContext(session.context)
-    setActiveWorkspaceSessionId(session.id)
-    setHistoryOpen(false)
-    void navigate({ search: { q: undefined }, replace: true })
-    scrollToBottom()
-  }
-
-  const handleDeleteSession = (sessionId: string) => {
-    if (pendingSessionId === sessionId) {
-      abortRef.current?.abort()
-      abortRef.current = null
-      setPendingSessionId(null)
-    }
-    deleteWorkspaceSession(sessionId)
-    toast.success('Conversation removed from browser history')
-  }
-
   const handleRetryError = (errorIndex: number) => {
     if (!activeSession || isAnalysing) return
     const priorMessages = activeSession.messages.slice(0, errorIndex)
@@ -635,25 +587,25 @@ export function WorkspacePage() {
     key: K,
     value: WorkspaceContextSnapshot[K],
   ) => {
-    setContext((prev) => {
-      const next = { ...prev, [key]: value }
-      if (activeSession) {
-        upsertWorkspaceSession({
-          ...activeSession,
-          context: next,
-        })
-      }
-      return next
-    })
+    const next = { ...context, [key]: value }
+    if (activeSession) {
+      upsertWorkspaceSession({
+        ...activeSession,
+        context: next,
+      })
+    } else {
+      setDraftContext(next)
+    }
   }
 
   const resetContext = () => {
-    setContext(DEFAULT_WORKSPACE_CONTEXT)
     if (activeSession) {
       upsertWorkspaceSession({
         ...activeSession,
         context: DEFAULT_WORKSPACE_CONTEXT,
       })
+    } else {
+      setDraftContext(DEFAULT_WORKSPACE_CONTEXT)
     }
   }
 
@@ -698,75 +650,24 @@ export function WorkspacePage() {
     <div
       className={cn(
         'mx-auto flex w-full max-w-3xl flex-col',
-        hasMessages ? 'min-h-[calc(100vh-8rem)]' : 'min-h-[calc(100vh-9rem)]',
+        hasMessages
+          ? 'min-h-[calc(100vh-6.5rem)]'
+          : 'min-h-[calc(100vh-7.5rem)] justify-center',
       )}
     >
-      {/* Compact top workspace bar with History and New chat controls */}
-      <header
-        className={cn(
-          'flex items-center justify-between gap-3 pb-3.5',
-          hasMessages ? 'border-b border-border/70' : 'pt-1',
-        )}
-      >
-        <div className="min-w-0">
-          {hasMessages && activeSession ? (
-            <>
-              <p className="eyebrow text-gold-strong">Intelligence Workspace</p>
-              <h1 className="mt-0.5 truncate font-sans text-sm font-semibold tracking-normal text-foreground sm:text-base">
-                {activeSession.title}
-              </h1>
-            </>
-          ) : (
-            <p className="eyebrow text-gold-strong">Central intelligence</p>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setHistoryOpen(true)}
-            aria-label={`History (${sessions.length} saved)`}
-            className="h-8 gap-1.5 px-2.5 text-xs"
-          >
-            <History className="size-3.5 text-gold-strong" />
-            <span>History</span>
-            <span className="rounded-full bg-muted px-1.5 py-px font-data text-[0.68rem] text-muted-foreground tabular">
-              {sessions.length}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant={hasMessages ? 'default' : 'ghost'}
-            size="sm"
-            onClick={handleNewChat}
-            className={cn(
-              'h-8 gap-1.5 px-2.5 text-xs',
-              hasMessages
-                ? 'bg-graphite text-graphite-foreground hover:bg-graphite-2'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <SquarePen
-              className={cn('size-3.5', hasMessages && 'text-gold')}
-            />
-            <span>New chat</span>
-          </Button>
-        </div>
-      </header>
-
-      {/* Main area: centered welcome state OR chronological multi-turn thread */}
+      {/* Clean centered welcome state OR chronological multi-turn thread */}
       {!hasMessages ? (
-        <div className="flex flex-1 flex-col justify-center gap-8 py-8 sm:py-12">
+        <div className="flex flex-col gap-7 py-8 sm:py-12">
           <div className="space-y-2.5 text-center">
-            <h1 className="text-3xl font-medium tracking-tight text-foreground sm:text-4xl">
+            <p className="eyebrow text-gold-strong">
+              MINEIQ Intelligence Engine
+            </p>
+            <h1 className="text-3xl font-medium tracking-tight text-foreground sm:text-[2.35rem] sm:leading-tight">
               Intelligence Workspace
             </h1>
-            <p className="mx-auto max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
-              Start a continuous technical conversation, upload site reports and
-              spreadsheets, or generate engineering diagrams. Specialist routing
-              runs quietly in the background.
+            <p className="mx-auto max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+              Ask a mining question, upload reports and spreadsheets, or
+              generate technical diagrams.
             </p>
           </div>
 
@@ -790,42 +691,15 @@ export function WorkspacePage() {
             placeholder={
               imageMode
                 ? 'Describe the mining schematic, cross-section or engineering visual to generate…'
-                : 'Describe a mining problem, drop files to analyse, or ask a technical question…'
+                : 'Ask a mining question or drop files to analyse…'
             }
           />
-
-          <section aria-labelledby="ws-examples-heading" className="pt-1">
-            <h2
-              id="ws-examples-heading"
-              className="eyebrow text-center text-muted-foreground"
-            >
-              Suggested starting prompts
-            </h2>
-            <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
-              {EXAMPLE_PROMPTS.map((example) => (
-                <li key={example}>
-                  <button
-                    type="button"
-                    disabled={isAnalysing}
-                    onClick={() => void sendMessage(example)}
-                    className="group flex h-full w-full items-start gap-2.5 rounded-xl border border-border bg-card px-4 py-3.5 text-left text-sm leading-relaxed text-foreground/85 transition-colors hover:border-gold/60 hover:bg-gold-soft/25 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 motion-reduce:transition-none"
-                  >
-                    <Sparkles
-                      className="mt-0.5 size-4 shrink-0 text-gold-strong"
-                      aria-hidden="true"
-                    />
-                    <span>{example}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
         </div>
       ) : (
         <>
           {/* Chronological multi-turn thread */}
           <div
-            className="flex-1 space-y-6 py-6"
+            className="flex-1 space-y-6 pt-2 pb-6"
             aria-live="polite"
             aria-label="Conversation thread"
           >
@@ -960,17 +834,6 @@ export function WorkspacePage() {
           </div>
         </>
       )}
-
-      {/* Slide-over chat history drawer */}
-      <HistoryDrawer
-        open={historyOpen}
-        onOpenChange={setHistoryOpen}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelect={handleSelectSession}
-        onDelete={handleDeleteSession}
-        onNewChat={handleNewChat}
-      />
     </div>
   )
 }
@@ -1118,7 +981,7 @@ function AssistantMessageCard({
                   <img
                     src={`data:${img.mimeType};base64,${img.data}`}
                     alt={`MINEIQ generated engineering visual ${imgIdx + 1}`}
-                    className="max-h-[32rem] w-full object-contain bg-background"
+                    className="max-h-[32rem] w-full bg-background object-contain"
                   />
                   <figcaption
                     data-export-ignore="true"
@@ -1268,115 +1131,6 @@ function AssistantMessageCard({
         </div>
       )}
     </article>
-  )
-}
-
-function HistoryDrawer({
-  open,
-  onOpenChange,
-  sessions,
-  activeSessionId,
-  onSelect,
-  onDelete,
-  onNewChat,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  sessions: ConversationSession[]
-  activeSessionId: string | null
-  onSelect: (session: ConversationSession) => void
-  onDelete: (sessionId: string) => void
-  onNewChat: () => void
-}) {
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="flex w-full max-w-sm flex-col gap-0 p-0 sm:max-w-md"
-      >
-        <div className="border-b border-border px-5 py-4 pr-12">
-          <SheetTitle className="font-display text-lg font-medium">
-            Chat history
-          </SheetTitle>
-          <SheetDescription className="mt-0.5 text-xs">
-            Saved in this browser. Select a conversation to resume.
-          </SheetDescription>
-        </div>
-
-        <div className="border-b border-border/70 px-5 py-3">
-          <Button
-            type="button"
-            size="sm"
-            onClick={onNewChat}
-            className="w-full bg-graphite text-graphite-foreground hover:bg-graphite-2"
-          >
-            <SquarePen className="size-3.5 text-gold" />
-            Start new chat
-          </Button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-3 py-3">
-          {sessions.length === 0 ? (
-            <div className="flex flex-col items-center px-4 py-12 text-center">
-              <MessageSquare
-                className="size-6 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <p className="mt-3 text-sm font-medium text-foreground">
-                No saved conversations yet
-              </p>
-              <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                Conversations you start in the Intelligence Workspace appear
-                here automatically so you can pick up right where you left off.
-              </p>
-            </div>
-          ) : (
-            <ul className="space-y-1.5">
-              {sessions.map((session) => {
-                const isCurrent = session.id === activeSessionId
-                const turns = countUserTurns(session.messages)
-                return (
-                  <li
-                    key={session.id}
-                    className={cn(
-                      'group flex items-start gap-2 rounded-xl border p-2.5 transition-colors motion-reduce:transition-none',
-                      isCurrent
-                        ? 'border-gold/55 bg-gold-soft/40'
-                        : 'border-transparent hover:border-border hover:bg-muted/50',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelect(session)}
-                      className="min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {session.title}
-                      </p>
-                      <p className="mt-1 flex items-center gap-1.5 font-data text-[0.7rem] text-muted-foreground">
-                        <span>
-                          {turns} {turns === 1 ? 'turn' : 'turns'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatSessionTime(session.updatedAt)}</span>
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(session.id)}
-                      aria-label={`Delete conversation: ${session.title}`}
-                      className="mt-0.5 rounded-md p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
-                    >
-                      <Trash2 className="size-3.5" aria-hidden="true" />
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
   )
 }
 
