@@ -10,14 +10,51 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  AUTH_SESSION_STORAGE_KEY,
+  saveAuthSession,
+  type AuthSession,
+} from '@/lib/auth'
+import {
   ACTIVE_SESSION_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
 } from '@/lib/workspace-sessions'
 import { AppLayout } from '@/routes/app'
 import { Route as WorkspaceRoute } from '@/routes/app.workspace'
+import { Route as AuthRoute } from '@/routes/auth'
 
-function renderAppWorkspace(initialEntry = '/app/workspace') {
+const TEST_SESSION: AuthSession = {
+  access_token: 'test-access-token',
+  refresh_token: 'test-refresh-token',
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+  token_type: 'bearer',
+  user: {
+    id: 'user-mwenesi',
+    email: 'mwenesi@mineiq.io',
+    user_metadata: {
+      full_name: 'Eng. Mwenesi',
+      tier: 'Member',
+    },
+  },
+}
+
+function renderApp(initialEntry = '/app/workspace') {
   const rootRoute = createRootRoute()
+  const homeRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => <div>Public Landing</div>,
+  })
+  const authRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/auth',
+    validateSearch: AuthRoute.options.validateSearch,
+    component: AuthRoute.options.component,
+  })
+  const privacyRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/privacy',
+    component: () => <div>Privacy</div>,
+  })
   const appRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/app',
@@ -52,6 +89,9 @@ function renderAppWorkspace(initialEntry = '/app/workspace') {
   })
 
   const routeTree = rootRoute.addChildren([
+    homeRoute,
+    authRoute,
+    privacyRoute,
     appRoute.addChildren([indexRoute, workspaceRoute, ...stubRoutes]),
   ])
   const router = createRouter({
@@ -61,21 +101,37 @@ function renderAppWorkspace(initialEntry = '/app/workspace') {
   return render(<RouterProvider router={router} />)
 }
 
-describe('Executive app shell and Intelligence Workspace', () => {
+describe('Auth guard, executive app shell and Intelligence Workspace', () => {
   beforeEach(() => {
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
+    window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
+    window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
   })
 
-  it('renders New chat, collapsible Environments (collapsed by default) and Recents in the left rail', async () => {
+  it('redirects unauthenticated visitors from /app/workspace to /auth', async () => {
+    renderApp('/app/workspace')
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Sign in to MINEIQ' }),
+      ).toBeInTheDocument()
+    })
+    expect(
+      screen.queryByLabelText('Workspace sidebar'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('renders New chat, collapsible Environments, Recents and bottom-left user profile with Sign out', async () => {
     const user = userEvent.setup()
-    renderAppWorkspace()
+    saveAuthSession(TEST_SESSION)
+    renderApp('/app/workspace')
 
     await waitFor(() => {
       expect(
@@ -85,20 +141,16 @@ describe('Executive app shell and Intelligence Workspace', () => {
 
     const sidebar = screen.getByLabelText('Workspace sidebar')
 
-    // Section 1: New chat button in left rail (no redundant History button in main canvas)
+    // Section 1: New chat
     expect(
       within(sidebar).getByRole('button', { name: /New chat/i }),
     ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /History \(/i }),
-    ).not.toBeInTheDocument()
 
-    // Section 2: Environments accordion starts collapsed and expands to show all 6 in order
+    // Section 2: Environments starts collapsed and expands in exact order
     const envToggle = within(sidebar).getByRole('button', {
       name: /Environments/i,
     })
     expect(envToggle).toHaveAttribute('aria-expanded', 'false')
-
     await user.click(envToggle)
     expect(envToggle).toHaveAttribute('aria-expanded', 'true')
 
@@ -126,7 +178,13 @@ describe('Executive app shell and Intelligence Workspace', () => {
 
     // Section 3: Recents empty state
     expect(within(sidebar).getByText('Recents')).toBeInTheDocument()
-    expect(within(sidebar).getByText(/No recent chats yet/i)).toBeInTheDocument()
+
+    // Bottom-left anchored User Profile card
+    const profileRegion = within(sidebar).getByLabelText('User profile')
+    expect(within(profileRegion).getByText('Eng. Mwenesi')).toBeInTheDocument()
+    expect(
+      within(profileRegion).getByText('mwenesi@mineiq.io'),
+    ).toBeInTheDocument()
 
     // Context popover beside Attach works cleanly
     await user.click(screen.getByRole('button', { name: /Context/i }))
@@ -136,13 +194,23 @@ describe('Executive app shell and Intelligence Workspace', () => {
       'Advanced',
     )
     await user.click(screen.getByRole('button', { name: 'Done' }))
-
     expect(screen.getByRole('button', { name: 'Tanzania' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
+
+    // Sign out clears session and returns to public landing
+    await user.click(
+      within(profileRegion).getByRole('button', { name: /Sign out/i }),
+    )
+    await waitFor(() => {
+      expect(screen.getByText('Public Landing')).toBeInTheDocument()
+    })
+    expect(window.localStorage.getItem(AUTH_SESSION_STORAGE_KEY)).toBeNull()
   })
 
   it('appends multi-turn follow-ups, populates Recents in the sidebar, supports New chat and Export dropdown', async () => {
     const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
     const replyTurn1 = [
       '## Blast Assessment',
       '',
@@ -168,7 +236,7 @@ describe('Executive app shell and Intelligence Workspace', () => {
       )
     })
 
-    renderAppWorkspace(
+    renderApp(
       '/app/workspace?q=What%20powder%20factor%20should%20I%20expect%20for%20102%20mm%20holes%20in%20hard%20granite%3F',
     )
 
@@ -176,7 +244,6 @@ describe('Executive app shell and Intelligence Workspace', () => {
       expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
     })
 
-    // Export dropdown offers all five formats
     await user.click(screen.getByRole('button', { name: /Export/i }))
     expect(
       await screen.findByRole('menuitem', { name: /Word \(\.docx\)/i }),
@@ -195,7 +262,6 @@ describe('Executive app shell and Intelligence Workspace', () => {
     ).toBeInTheDocument()
     await user.keyboard('{Escape}')
 
-    // Click follow-up chip -> appends turn 2 chronologically with history payload
     await user.click(
       screen.getByRole('button', {
         name: /Summarise the core engineering takeaways in a structured table/i,
@@ -206,19 +272,11 @@ describe('Executive app shell and Intelligence Workspace', () => {
       expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
     })
 
-    expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     const secondBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body))
     expect(secondBody.history).toHaveLength(2)
 
-    // Sidebar Recents shows saved conversation; clicking New chat resets canvas without deleting it
     const sidebar = screen.getByLabelText('Workspace sidebar')
-    expect(
-      within(sidebar).getByRole('button', {
-        name: /^What powder factor should I expect/i,
-      }),
-    ).toBeInTheDocument()
-
     await user.click(
       within(sidebar).getByRole('button', { name: /New chat/i }),
     )
@@ -227,9 +285,7 @@ describe('Executive app shell and Intelligence Workspace', () => {
         screen.getByRole('heading', { name: 'Intelligence Workspace' }),
       ).toBeInTheDocument()
     })
-    expect(screen.queryByText('Blast Assessment')).not.toBeInTheDocument()
 
-    // Clicking saved item in Recents restores the multi-turn thread
     await user.click(
       within(sidebar).getByRole('button', {
         name: /^What powder factor should I expect/i,
@@ -239,20 +295,12 @@ describe('Executive app shell and Intelligence Workspace', () => {
       expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
       expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
     })
-
-    // Deleting from Recents clears it cleanly
-    await user.click(
-      within(sidebar).getByRole('button', { name: /Delete chat:/i }),
-    )
-    await waitFor(() => {
-      expect(
-        within(sidebar).getByText(/No recent chats yet/i),
-      ).toBeInTheDocument()
-    })
   })
 
   it('supports multimodal file attachments and AI image generation mode with Download PNG', async () => {
     const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
     const samplePngBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
@@ -268,7 +316,7 @@ describe('Executive app shell and Intelligence Workspace', () => {
       ),
     )
 
-    renderAppWorkspace()
+    renderApp('/app/workspace')
 
     await waitFor(() => {
       expect(

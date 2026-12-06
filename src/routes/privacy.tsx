@@ -31,10 +31,12 @@ function Privacy() {
         </h1>
         <div className="mt-8 space-y-5 leading-relaxed text-muted-foreground">
           <p>
-            MINEIQ currently runs without user accounts. Local calculations and
-            CSV datasets remain in your browser, while prompts submitted to the
-            active MINEIQ Intelligence Engine (mineiq-analyse) are processed by
-            our edge function to generate structured technical responses.
+            MINEIQ uses Supabase Authentication to protect workspace access,
+            essential browser storage for your sign-in session and local chat
+            history, and local browser execution for engineering calculators and
+            CSV dataset profiling. Prompts submitted to the active MINEIQ
+            Intelligence Engine (mineiq-analyse) are processed by our edge
+            function to generate structured technical responses.
           </p>
           <ul className="list-disc space-y-2 pl-5">
             <li>

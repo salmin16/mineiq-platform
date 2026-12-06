@@ -17,6 +17,7 @@ import { Logo } from '@/components/brand/logo'
 import { Button } from '@/components/ui/button'
 import { ENVIRONMENTS } from '@/config/environments'
 import { DIVISIONS } from '@/config/specialists'
+import { useAuth } from '@/lib/auth'
 
 export const Route = createFileRoute('/')({
   component: Home,
@@ -110,6 +111,8 @@ const JOURNEY = [
 ]
 
 function Home() {
+  const { isAuthenticated } = useAuth()
+
   return (
     <div className="bg-background">
       {/* ------------------------------------------------------------ HERO */}
@@ -156,7 +159,13 @@ function Home() {
             size="sm"
             className="bg-gold text-gold-foreground hover:bg-gold/90"
           >
-            <Link to="/app">Enter platform</Link>
+            {isAuthenticated ? (
+              <Link to="/app/workspace">Open workspace</Link>
+            ) : (
+              <Link to="/auth" search={{ mode: 'signin' }}>
+                Sign up / Sign in
+              </Link>
+            )}
           </Button>
         </header>
 
@@ -179,9 +188,15 @@ function Home() {
                 size="lg"
                 className="bg-gold text-gold-foreground hover:bg-gold/90"
               >
-                <Link to="/app">
-                  Enter the platform <ArrowRight />
-                </Link>
+                {isAuthenticated ? (
+                  <Link to="/app/workspace">
+                    Open workspace <ArrowRight />
+                  </Link>
+                ) : (
+                  <Link to="/auth" search={{ mode: 'signup' }}>
+                    Sign up / Sign in <ArrowRight />
+                  </Link>
+                )}
               </Button>
               <Button
                 asChild
@@ -189,9 +204,13 @@ function Home() {
                 variant="outline"
                 className="border-graphite-foreground/25 bg-transparent text-graphite-foreground hover:bg-graphite-foreground/10 hover:text-white"
               >
-                <Link to="/app/engineering">
-                  Run an engineering calculation
-                </Link>
+                {isAuthenticated ? (
+                  <Link to="/app/engineering">
+                    Run an engineering calculation
+                  </Link>
+                ) : (
+                  <a href="#environments">Explore environments</a>
+                )}
               </Button>
             </div>
             <ul className="rise mt-14 flex flex-wrap items-center gap-x-4 gap-y-2 font-data text-[0.78rem] tracking-[0.14em] text-graphite-foreground/70 uppercase [animation-delay:320ms]">
@@ -254,16 +273,27 @@ function Home() {
               re-explaining your project at every step.
             </p>
             <Button asChild variant="outline" className="mt-6">
-              <Link to="/app">
-                Open the dashboard <ArrowRight />
-              </Link>
+              {isAuthenticated ? (
+                <Link to="/app/workspace">
+                  Open workspace <ArrowRight />
+                </Link>
+              ) : (
+                <Link to="/auth" search={{ mode: 'signup' }}>
+                  Sign up / Sign in <ArrowRight />
+                </Link>
+              )}
             </Button>
           </div>
           <ol className="divide-y divide-border border-y border-border lg:col-span-8">
             {ENVIRONMENTS.map((env) => (
               <li key={env.id}>
                 <Link
-                  to={env.to}
+                  to={isAuthenticated ? env.to : '/auth'}
+                  search={
+                    isAuthenticated
+                      ? undefined
+                      : { mode: 'signin', redirect: env.to }
+                  }
                   className="group grid grid-cols-[3rem_1fr] gap-x-4 gap-y-2 py-7 transition-colors sm:grid-cols-[4rem_1fr_auto]"
                 >
                   <span className="font-data text-sm text-muted-foreground transition-colors group-hover:text-gold-strong">
@@ -488,8 +518,7 @@ function Home() {
             </h2>
             <p className="mt-4 text-graphite-foreground/75">
               Live MINEIQ Intelligence Engine synthesis, six engineering
-              calculators and dataset profiling are open now — no account
-              needed.
+              calculators and dataset profiling are ready inside your workspace.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -498,9 +527,15 @@ function Home() {
               size="lg"
               className="bg-gold text-gold-foreground hover:bg-gold/90"
             >
-              <Link to="/app/engineering">
-                Engineering calculators <ArrowRight />
-              </Link>
+              {isAuthenticated ? (
+                <Link to="/app/workspace">
+                  Open workspace <ArrowRight />
+                </Link>
+              ) : (
+                <Link to="/auth" search={{ mode: 'signup' }}>
+                  Sign up / Sign in <ArrowRight />
+                </Link>
+              )}
             </Button>
             <Button
               asChild
@@ -508,7 +543,13 @@ function Home() {
               variant="outline"
               className="border-graphite-foreground/25 bg-transparent text-graphite-foreground hover:bg-graphite-foreground/10 hover:text-white"
             >
-              <Link to="/app/data">Analyse a dataset</Link>
+              {isAuthenticated ? (
+                <Link to="/app/engineering">Engineering calculators</Link>
+              ) : (
+                <Link to="/auth" search={{ mode: 'signin' }}>
+                  Sign in
+                </Link>
+              )}
             </Button>
           </div>
         </div>

@@ -2,12 +2,22 @@ import {
   Link,
   Outlet,
   createFileRoute,
+  useNavigate,
   useRouterState,
 } from '@tanstack/react-router'
-import { Menu, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import {
+  ArrowRight,
+  Loader2,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
 
 import { SidebarNav } from '@/components/app/sidebar-nav'
+import { Logo } from '@/components/brand/logo'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -17,6 +27,11 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { ENVIRONMENTS } from '@/config/environments'
+import {
+  refreshSessionIfNeeded,
+  sanitizeRedirectPath,
+  useAuth,
+} from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/app')({
@@ -27,6 +42,75 @@ export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [desktopCollapsed, setDesktopCollapsed] = useState(false)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr })
+  const navigate = useNavigate()
+  const { isAuthenticated, ready } = useAuth()
+
+  const safeTarget = sanitizeRedirectPath(`${pathname}${searchStr || ''}`)
+
+  // Refresh expiring Supabase session silently on client mount
+  useEffect(() => {
+    if (!ready || !isAuthenticated) return
+    void refreshSessionIfNeeded()
+  }, [ready, isAuthenticated])
+
+  // Protect /app and all nested routes when unauthenticated
+  useEffect(() => {
+    if (!ready || isAuthenticated) return
+    void navigate({
+      to: '/auth',
+      search: { mode: 'signin', redirect: safeTarget },
+      replace: true,
+    })
+  }, [ready, isAuthenticated, navigate, safeTarget])
+
+  if (!ready) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+          <Loader2
+            className="size-4 animate-spin text-gold-strong motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <span>Verifying session…</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12">
+        <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
+          <div className="mx-auto flex w-fit justify-center rounded-lg bg-graphite px-4 py-2.5">
+            <Logo />
+          </div>
+          <div className="mt-5 flex items-center justify-center gap-1.5 text-xs font-medium text-gold-strong">
+            <ShieldCheck className="size-4" aria-hidden="true" />
+            <span>Sign in required</span>
+          </div>
+          <h1 className="mt-2 text-xl font-medium text-foreground">
+            Sign in to access your workspace
+          </h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+            Sign up or sign in to continue into the MINEIQ Intelligence
+            Workspace and six connected environments.
+          </p>
+          <Button
+            asChild
+            className="mt-5 w-full bg-graphite text-graphite-foreground hover:bg-graphite-2"
+          >
+            <Link
+              to="/auth"
+              search={{ mode: 'signin', redirect: safeTarget }}
+            >
+              Sign up / Sign in <ArrowRight className="size-4 text-gold" />
+            </Link>
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
   const isWorkspace = pathname.startsWith('/app/workspace')
   const current =
@@ -72,7 +156,8 @@ export function AppLayout() {
             >
               <SheetTitle className="sr-only">Navigation</SheetTitle>
               <SheetDescription className="sr-only">
-                MINEIQ navigation, environments and recent conversations
+                MINEIQ navigation, environments, recent conversations and user
+                profile
               </SheetDescription>
               <SidebarNav onNavigate={() => setMobileOpen(false)} />
             </SheetContent>

@@ -2,6 +2,7 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import {
   ChevronDown,
   LayoutDashboard,
+  LogOut,
   Map,
   MessageSquare,
   SquarePen,
@@ -16,6 +17,7 @@ import {
   type EnvironmentId,
   type MineEnvironment,
 } from '@/config/environments'
+import { getUserDisplayProfile, signOut, useAuth } from '@/lib/auth'
 import {
   deleteWorkspaceSession,
   setActiveWorkspaceSessionId,
@@ -40,9 +42,11 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { sessions, activeSessionId } = useWorkspaceSessions()
+  const { user } = useAuth()
 
   // Collapsed by default so the sidebar stays calm and balanced
   const [environmentsOpen, setEnvironmentsOpen] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
 
   const handleNewChat = () => {
     setActiveWorkspaceSessionId(null)
@@ -66,12 +70,26 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     toast.success(`Removed “${title}” from Recents`)
   }
 
+  const handleSignOut = async () => {
+    if (signingOut) return
+    setSigningOut(true)
+    try {
+      await signOut()
+      toast.success('Signed out')
+      onNavigate?.()
+      void navigate({ to: '/', replace: true })
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
   const envLinkBase =
     'group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[0.84rem] text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground motion-reduce:transition-none'
   const envLinkActive =
     'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold'
 
   const isOnWorkspace = pathname.startsWith('/app/workspace')
+  const profile = user ? getUserDisplayProfile(user) : null
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -144,7 +162,9 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                       className="size-4 shrink-0 text-sidebar-foreground/55 transition-colors group-hover:text-gold"
                       aria-hidden="true"
                     />
-                    <span className="truncate">{env.shortName}</span>
+                    <span className="truncate">
+                      {env.shortName.replace(/\s*&\s*/g, ' and ')}
+                    </span>
                   </Link>
                 </li>
               ))}
@@ -224,40 +244,79 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       </div>
 
-      {/* Understated executive footer links */}
-      <div className="border-t border-sidebar-border/70 px-3 py-2.5">
-        <ul className="space-y-0.5">
-          <li>
+      {/* Subtle utility links */}
+      <div className="border-t border-sidebar-border/60 px-3 py-2">
+        <ul className="flex items-center gap-1">
+          <li className="flex-1">
             <Link
               to="/app"
               onClick={onNavigate}
               activeOptions={{ exact: true }}
-              className={envLinkBase}
-              activeProps={{ className: envLinkActive }}
+              className="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[0.72rem] text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground motion-reduce:transition-none"
+              activeProps={{
+                className:
+                  'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
+              }}
             >
-              <LayoutDashboard
-                className="size-3.5 shrink-0 text-sidebar-foreground/55"
-                aria-hidden="true"
-              />
-              <span className="text-xs">Overview</span>
+              <LayoutDashboard className="size-3.5" aria-hidden="true" />
+              <span>Overview</span>
             </Link>
           </li>
-          <li>
+          <li className="flex-1">
             <Link
               to="/app/roadmap"
               onClick={onNavigate}
-              className={envLinkBase}
-              activeProps={{ className: envLinkActive }}
+              className="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[0.72rem] text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground motion-reduce:transition-none"
+              activeProps={{
+                className:
+                  'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
+              }}
             >
-              <Map
-                className="size-3.5 shrink-0 text-sidebar-foreground/55"
-                aria-hidden="true"
-              />
-              <span className="text-xs">Product roadmap</span>
+              <Map className="size-3.5" aria-hidden="true" />
+              <span>Roadmap</span>
             </Link>
           </li>
         </ul>
       </div>
+
+      {/* Bottom-left anchored User Profile card */}
+      {profile ? (
+        <div
+          aria-label="User profile"
+          className="border-t border-sidebar-border/80 p-3"
+        >
+          <div className="rounded-xl border border-sidebar-border/80 bg-sidebar-accent/55 p-2.5">
+            <div className="flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="flex size-9 shrink-0 items-center justify-center rounded-full border border-gold/45 bg-graphite font-data text-xs font-medium text-gold"
+              >
+                {profile.initials}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[0.84rem] font-medium text-sidebar-accent-foreground">
+                  {profile.name}
+                </p>
+                <p className="truncate text-[0.7rem] text-sidebar-foreground/60">
+                  {profile.email}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full border border-gold/30 bg-gold/10 px-1.5 py-0.5 font-data text-[0.6rem] text-gold">
+                {profile.tier}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={signingOut}
+              onClick={() => void handleSignOut()}
+              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-sidebar-border/80 bg-sidebar/70 px-2.5 py-1.5 text-xs font-medium text-sidebar-foreground/85 transition-colors hover:border-gold/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 motion-reduce:transition-none"
+            >
+              <LogOut className="size-3.5 text-gold" aria-hidden="true" />
+              <span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }
