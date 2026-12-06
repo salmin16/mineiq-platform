@@ -256,7 +256,7 @@ export function StructuredReply({ text }: { text: string }) {
   const blocks = parseStructuredReply(text)
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4 break-words">
       {blocks.map((block, index) => {
         switch (block.type) {
           case 'heading': {
@@ -329,9 +329,9 @@ export function StructuredReply({ text }: { text: string }) {
             return (
               <div
                 key={index}
-                className="overflow-x-auto rounded-lg border border-border bg-card"
+                className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-card"
               >
-                <table className="w-full min-w-[28rem] border-collapse text-left text-sm">
+                <table className="w-full min-w-[24rem] border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-border bg-muted/60 text-xs text-muted-foreground">
                       {block.headers.map((header, idx) => (
@@ -378,7 +378,7 @@ export function StructuredReply({ text }: { text: string }) {
             return (
               <div
                 key={index}
-                className="overflow-x-auto rounded-lg border border-border bg-graphite p-4 text-graphite-foreground"
+                className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-graphite p-3.5 text-graphite-foreground sm:p-4"
               >
                 {block.language ? (
                   <p className="eyebrow mb-2 text-gold">{block.language}</p>

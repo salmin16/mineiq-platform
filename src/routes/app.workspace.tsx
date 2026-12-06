@@ -660,17 +660,17 @@ export function WorkspacePage() {
   return (
     <div
       className={cn(
-        'mx-auto flex w-full max-w-3xl flex-col',
+        'mx-auto flex w-full min-w-0 max-w-3xl flex-col',
         hasMessages
-          ? 'min-h-[calc(100vh-6.5rem)]'
-          : 'min-h-[calc(100vh-7.5rem)] justify-center',
+          ? 'min-h-[calc(100dvh-6.5rem)]'
+          : 'min-h-[calc(100dvh-7.5rem)] justify-center',
       )}
     >
       {/* Clean personalized welcome state OR chronological multi-turn thread */}
       {!hasMessages ? (
-        <div className="flex flex-col gap-7 py-8 sm:py-12">
-          <div className="space-y-2 text-center">
-            <h1 className="text-3xl font-medium tracking-tight text-foreground sm:text-[2.25rem] sm:leading-tight">
+        <div className="flex min-w-0 flex-col gap-6 py-6 sm:gap-7 sm:py-12">
+          <div className="space-y-2 px-1 text-center">
+            <h1 className="text-2xl font-medium tracking-tight text-foreground sm:text-[2.25rem] sm:leading-tight">
               {greeting.heading}
             </h1>
             {greeting.subtitle ? (
@@ -716,7 +716,7 @@ export function WorkspacePage() {
               if (message.role === 'user') {
                 return (
                   <div key={message.id} className="flex justify-end">
-                    <div className="max-w-[90%] space-y-2.5 rounded-2xl border border-border/80 bg-muted/70 px-5 py-3.5 text-[0.95rem] leading-relaxed text-foreground sm:max-w-[85%]">
+                    <div className="min-w-0 max-w-[92%] space-y-2.5 rounded-2xl border border-border/60 bg-muted/60 px-4 py-3 text-[0.94rem] leading-relaxed break-words text-foreground sm:max-w-[85%] sm:px-5 sm:py-3.5">
                       {message.attachments && message.attachments.length > 0 ? (
                         <ul
                           className="flex flex-wrap gap-1.5"
@@ -816,7 +816,7 @@ export function WorkspacePage() {
           </div>
 
           {/* Sticky bottom composer for continuous follow-up turns */}
-          <div className="sticky bottom-0 z-20 -mx-2 bg-gradient-to-t from-background via-background/95 to-transparent px-2 pt-4 pb-2">
+          <div className="sticky bottom-0 z-20 bg-gradient-to-t from-background via-background/95 to-transparent pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
             <WorkspaceComposer
               draft={draft}
               onDraftChange={setDraft}
@@ -936,7 +936,7 @@ function AssistantMessageCard({
   return (
     <article
       ref={cardRef}
-      className="rounded-2xl border border-border bg-card p-5 sm:p-7"
+      className="min-w-0 rounded-2xl border border-border/75 bg-card p-4 sm:p-7"
     >
       <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3.5">
         <h2 className="flex items-center gap-2 font-sans text-sm font-semibold tracking-normal text-foreground">
@@ -1067,7 +1067,7 @@ function AssistantMessageCard({
                     variant="outline"
                     size="sm"
                     disabled={exportingFormat !== null}
-                    className="h-7 rounded-lg px-2.5 text-xs"
+                    className="min-h-[38px] rounded-lg px-2.5 text-xs sm:min-h-7 sm:h-7"
                   >
                     {exportingFormat ? (
                       <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
@@ -1078,38 +1078,42 @@ function AssistantMessageCard({
                     <ChevronDown className="size-3 text-muted-foreground" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-48">
+                <DropdownMenuContent
+                  align="start"
+                  collisionPadding={12}
+                  className="w-48 max-w-[calc(100vw-2rem)]"
+                >
                   <DropdownMenuItem
                     onSelect={() => void runExport('docx')}
-                    className="cursor-pointer text-xs"
+                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
                   >
                     <FileText className="size-3.5 text-gold-strong" />
                     Word (.docx)
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => void runExport('xlsx')}
-                    className="cursor-pointer text-xs"
+                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
                   >
                     <FileSpreadsheet className="size-3.5 text-gold-strong" />
                     Excel (.xlsx)
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => void runExport('pdf')}
-                    className="cursor-pointer text-xs"
+                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
                   >
                     <FileText className="size-3.5 text-gold-strong" />
                     PDF (.pdf)
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => void runExport('png')}
-                    className="cursor-pointer text-xs"
+                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
                   >
                     <FileImage className="size-3.5 text-gold-strong" />
                     PNG Image (.png)
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => void runExport('md')}
-                    className="cursor-pointer text-xs"
+                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
                   >
                     <FileCode2 className="size-3.5 text-gold-strong" />
                     Markdown (.md)
@@ -1260,10 +1264,10 @@ function WorkspaceComposer({
         }
       }}
       className={cn(
-        'rounded-2xl border bg-card p-3 shadow-xs transition-colors focus-within:border-gold/65 motion-reduce:transition-none',
+        'min-w-0 rounded-2xl border bg-card p-2.5 transition-colors focus-within:border-foreground/30 motion-reduce:transition-none sm:p-3',
         isDragging
           ? 'border-dashed border-gold bg-gold-soft/30'
-          : 'border-border',
+          : 'border-border/80',
       )}
     >
       {/* Hidden file input for Attach button */}
@@ -1341,213 +1345,216 @@ function WorkspaceComposer({
         placeholder={
           isDragging ? 'Drop files here to attach…' : placeholder
         }
-        className="min-h-16 resize-none border-0 bg-transparent px-1.5 text-[0.95rem] leading-relaxed shadow-none focus-visible:ring-0"
+        className="min-h-16 resize-none border-0 bg-transparent px-1.5 text-base leading-relaxed shadow-none focus-visible:ring-0 sm:text-[0.95rem]"
       />
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={disabled || isParsingFiles}
-          onClick={() => fileInputRef.current?.click()}
-          title="Attach images, PDF, Word, Excel, CSV, TXT or Markdown (up to 10 MB each)"
-          className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <Paperclip className="size-3.5" /> Attach
-        </Button>
-
-        <Popover open={contextOpen} onOpenChange={setContextOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-expanded={contextOpen}
-              className={cn(
-                'h-8 px-2.5 text-xs',
-                hasCustomContext
-                  ? 'bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <SlidersHorizontal className="size-3.5" />
-              Context
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            sideOffset={8}
-            className="w-80 rounded-xl border-border bg-card p-4 shadow-lg"
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled || isParsingFiles}
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach images, PDF, Word, Excel, CSV, TXT or Markdown (up to 10 MB each)"
+            className="min-h-[40px] px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-8 sm:h-8 sm:px-2.5"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
-              <div>
-                <p className="text-sm font-semibold text-foreground">
-                  Workspace context
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Optional parameters sent with your prompt.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setContextOpen(false)}
-                aria-label="Close context menu"
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
+            <Paperclip className="size-3.5" /> Attach
+          </Button>
 
-            <div className="mt-3.5 space-y-3">
-              <div className="space-y-1">
-                <Label htmlFor="ws-env" className="text-xs">
-                  Environment
-                </Label>
-                <select
-                  id="ws-env"
-                  value={context.environment}
-                  onChange={(e) => onEnvironmentChange(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="auto">Automatic</option>
-                  {ENVIRONMENTS.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.shortName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="ws-spec" className="text-xs">
-                  Specialist
-                </Label>
-                <select
-                  id="ws-spec"
-                  value={context.specialist}
-                  onChange={(e) => onSpecialistChange(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="auto">Automatic routing</option>
-                  {SPECIALISTS.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {formatLabel(s.name)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="ws-proj" className="text-xs">
-                  Project
-                </Label>
-                <select
-                  id="ws-proj"
-                  value={context.project}
-                  onChange={(e) => onProjectChange(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="none">No project</option>
-                  {SAMPLE_PROJECTS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} (sample)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <Label htmlFor="ws-level" className="text-xs">
-                  Experience level
-                </Label>
-                <select
-                  id="ws-level"
-                  value={context.level}
-                  onChange={(e) =>
-                    onLevelChange(e.target.value as ExperienceLevel)
-                  }
-                  className={selectClass}
-                >
-                  {EXPERIENCE_LEVELS.map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
-              {hasCustomContext ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={onResetContext}
-                  className="h-8 px-2 text-xs text-muted-foreground"
-                >
-                  <RotateCcw className="size-3.5" /> Reset
-                </Button>
-              ) : (
-                <span />
-              )}
+          <Popover open={contextOpen} onOpenChange={setContextOpen}>
+            <PopoverTrigger asChild>
               <Button
                 type="button"
+                variant="ghost"
                 size="sm"
-                onClick={() => setContextOpen(false)}
-                className="h-8 bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2"
+                aria-expanded={contextOpen}
+                className={cn(
+                  'min-h-[40px] px-2 text-xs sm:min-h-8 sm:h-8 sm:px-2.5',
+                  hasCustomContext
+                    ? 'bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
               >
-                Done
+                <SlidersHorizontal className="size-3.5" />
+                Context
               </Button>
-            </div>
-          </PopoverContent>
-        </Popover>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              sideOffset={8}
+              collisionPadding={12}
+              className="w-[min(20rem,calc(100vw-2rem))] rounded-xl border-border/80 bg-card p-4 shadow-md"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    Workspace context
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Optional parameters sent with your prompt.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setContextOpen(false)}
+                  aria-label="Close context menu"
+                  className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-pressed={imageMode}
-          disabled={disabled}
-          onClick={onToggleImageMode}
-          className={cn(
-            'h-8 px-2.5 text-xs',
-            imageMode
-              ? 'border border-gold/45 bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          <ImageIcon className="size-3.5" />
-          Generate image
-        </Button>
+              <div className="mt-3.5 space-y-3">
+                <div className="space-y-1">
+                  <Label htmlFor="ws-env" className="text-xs">
+                    Environment
+                  </Label>
+                  <select
+                    id="ws-env"
+                    value={context.environment}
+                    onChange={(e) => onEnvironmentChange(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="auto">Automatic</option>
+                    {ENVIRONMENTS.map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.shortName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-        {/* Compact badges for non-default context selections */}
-        {hasCustomContext ? (
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            aria-label="Active context selections"
+                <div className="space-y-1">
+                  <Label htmlFor="ws-spec" className="text-xs">
+                    Specialist
+                  </Label>
+                  <select
+                    id="ws-spec"
+                    value={context.specialist}
+                    onChange={(e) => onSpecialistChange(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="auto">Automatic routing</option>
+                    {SPECIALISTS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {formatLabel(s.name)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="ws-proj" className="text-xs">
+                    Project
+                  </Label>
+                  <select
+                    id="ws-proj"
+                    value={context.project}
+                    onChange={(e) => onProjectChange(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="none">No project</option>
+                    {SAMPLE_PROJECTS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} (sample)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="ws-level" className="text-xs">
+                    Experience level
+                  </Label>
+                  <select
+                    id="ws-level"
+                    value={context.level}
+                    onChange={(e) =>
+                      onLevelChange(e.target.value as ExperienceLevel)
+                    }
+                    className={selectClass}
+                  >
+                    {EXPERIENCE_LEVELS.map((l) => (
+                      <option key={l} value={l}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
+                {hasCustomContext ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onResetContext}
+                    className="h-9 px-2 text-xs text-muted-foreground sm:h-8"
+                  >
+                    <RotateCcw className="size-3.5" /> Reset
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setContextOpen(false)}
+                  className="h-9 bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2 sm:h-8"
+                >
+                  Done
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={imageMode}
+            disabled={disabled}
+            onClick={onToggleImageMode}
+            className={cn(
+              'min-h-[40px] px-2 text-xs sm:min-h-8 sm:h-8 sm:px-2.5',
+              imageMode
+                ? 'border border-gold/40 bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
           >
-            {activeBadges.map((badge) => (
-              <button
-                key={badge.id}
-                type="button"
-                title={badge.title}
-                onClick={() => setContextOpen(true)}
-                className="inline-flex items-center rounded-full border border-gold/35 bg-gold-soft/65 px-2.5 py-0.5 text-[0.7rem] font-medium text-gold-foreground transition-colors hover:bg-gold-soft motion-reduce:transition-none"
-              >
-                {badge.label}
-              </button>
-            ))}
-          </div>
-        ) : null}
+            <ImageIcon className="size-3.5" />
+            Generate image
+          </Button>
+
+          {/* Compact badges for non-default context selections */}
+          {hasCustomContext ? (
+            <div
+              className="flex flex-wrap items-center gap-1"
+              aria-label="Active context selections"
+            >
+              {activeBadges.map((badge) => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  title={badge.title}
+                  onClick={() => setContextOpen(true)}
+                  className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2.5 py-0.5 text-[0.7rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
+                >
+                  {badge.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
 
         <Button
           type="submit"
           size="sm"
           disabled={!canSubmit}
           aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
-          className="ml-auto h-8 rounded-lg bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2"
+          className="ml-auto min-h-[40px] shrink-0 rounded-lg bg-graphite px-3.5 text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8 sm:px-3"
         >
           {imageMode ? 'Generate' : 'Analyse'}
           <ArrowUp className="size-3.5 text-gold" />

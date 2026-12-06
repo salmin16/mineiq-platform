@@ -122,12 +122,12 @@ export function AppLayout() {
         : 'Overview')
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex min-h-[100dvh] overflow-x-clip bg-background">
       {/* Desktop collapsible navigation rail */}
       <aside
         aria-label="Workspace sidebar"
         className={cn(
-          'sticky top-0 hidden h-screen shrink-0 overflow-hidden border-r border-sidebar-border/80 bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none lg:block',
+          'sticky top-0 hidden h-[100dvh] shrink-0 overflow-hidden border-r border-sidebar-border/60 bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none lg:block',
           desktopCollapsed ? 'w-0 border-r-0' : 'w-[16.5rem]',
         )}
       >
@@ -137,22 +137,22 @@ export function AppLayout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-2.5 border-b border-border/80 bg-background/85 px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border/60 bg-background/90 px-3 backdrop-blur sm:px-6">
           {/* Mobile slide-over drawer trigger */}
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon"
-                className="lg:hidden"
+                className="min-h-[44px] min-w-[44px] lg:hidden"
                 aria-label="Open navigation"
               >
-                <Menu className="size-4.5" />
+                <Menu className="size-5" />
               </Button>
             </SheetTrigger>
             <SheetContent
               side="left"
-              className="w-72 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground"
+              className="h-[100dvh] max-h-[100dvh] w-[min(85vw,18rem)] gap-0 border-sidebar-border/70 bg-sidebar p-0 text-sidebar-foreground"
             >
               <SheetTitle className="sr-only">Navigation</SheetTitle>
               <SheetDescription className="sr-only">
@@ -173,7 +173,7 @@ export function AppLayout() {
               desktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
             }
             aria-expanded={!desktopCollapsed}
-            className="hidden text-muted-foreground hover:text-foreground lg:inline-flex"
+            className="hidden min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground lg:inline-flex"
           >
             {desktopCollapsed ? (
               <PanelLeftOpen className="size-4" />
@@ -182,7 +182,7 @@ export function AppLayout() {
             )}
           </Button>
 
-          <p className="truncate text-sm text-muted-foreground">
+          <p className="min-w-0 truncate text-sm text-muted-foreground">
             <span className="hidden sm:inline">MINEIQ / </span>
             <span className="font-medium text-foreground">{current}</span>
           </p>

@@ -52,7 +52,7 @@ export function PrivacyNotice() {
   return (
     <aside
       aria-label="Privacy and essential storage notice"
-      className="fixed right-4 bottom-4 z-40 max-w-sm rounded-xl border border-border bg-card/95 p-4 text-xs shadow-lg backdrop-blur sm:right-5 sm:bottom-5"
+      className="fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 rounded-xl border border-border/80 bg-card/95 p-3.5 text-xs shadow-md backdrop-blur sm:inset-x-auto sm:right-5 sm:bottom-5 sm:max-w-sm sm:p-4"
     >
       <div className="flex items-start gap-2.5">
         <ShieldCheck

@@ -114,7 +114,7 @@ function Home() {
   const { isAuthenticated } = useAuth()
 
   return (
-    <div className="bg-background">
+    <div className="overflow-x-hidden bg-background">
       {/* ------------------------------------------------------------ HERO */}
       <section className="relative isolate overflow-hidden bg-graphite text-graphite-foreground">
         <img
@@ -127,8 +127,8 @@ function Home() {
         <div className="absolute inset-0 -z-10 survey-grid opacity-60" />
         <div className="absolute inset-x-0 bottom-0 -z-10 h-40 bg-gradient-to-t from-graphite to-transparent" />
 
-        <header className="mx-auto flex max-w-content items-center justify-between px-4 py-5 sm:px-6">
-          <Link to="/" aria-label="MINEIQ home">
+        <header className="mx-auto flex max-w-content items-center justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5">
+          <Link to="/" aria-label="MINEIQ home" className="shrink-0">
             <Logo />
           </Link>
           <nav
@@ -157,7 +157,7 @@ function Home() {
           <Button
             asChild
             size="sm"
-            className="bg-gold text-gold-foreground hover:bg-gold/90"
+            className="min-h-[40px] shrink-0 whitespace-nowrap bg-gold text-gold-foreground hover:bg-gold/90 sm:min-h-0"
           >
             {isAuthenticated ? (
               <Link to="/app/workspace">Open workspace</Link>
@@ -174,7 +174,7 @@ function Home() {
             <p className="eyebrow rise text-gold">
               The Complete Mining Intelligence Ecosystem
             </p>
-            <h1 className="rise mt-5 text-[2.6rem] leading-[1.04] font-medium text-white [animation-delay:80ms] sm:text-6xl lg:text-[4.4rem]">
+            <h1 className="rise mt-5 text-[2.15rem] leading-[1.08] font-medium text-white [animation-delay:80ms] sm:text-6xl lg:text-[4.4rem]">
               The intelligence behind better mining decisions.
             </h1>
             <p className="rise mt-6 max-w-xl text-lg leading-relaxed text-graphite-foreground/80 [animation-delay:160ms]">
@@ -466,7 +466,7 @@ function Home() {
           </div>
           <ul className="mt-12 grid gap-x-10 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
             {PRINCIPLES.map((p) => (
-              <li key={p.title} className="border-t-2 border-gold pt-5">
+              <li key={p.title} className="border-t border-gold/60 pt-5">
                 <p.icon
                   className="size-5 text-gold-strong"
                   aria-hidden="true"

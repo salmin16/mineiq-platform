@@ -87,7 +87,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   }
 
   const envLinkBase =
-    'group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[0.84rem] text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground motion-reduce:transition-none'
+    'group flex min-h-[44px] items-center gap-2.5 rounded-lg px-3 py-2 text-[0.84rem] text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground motion-reduce:transition-none lg:min-h-0'
   const envLinkActive =
     'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold'
 
@@ -95,9 +95,9 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const profile = user ? getUserDisplayProfile(user) : null
 
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      {/* Brand header */}
-      <div className="flex items-center justify-between px-4 pt-5 pb-4">
+    <div className="flex h-full max-h-[100dvh] flex-col bg-sidebar text-sidebar-foreground">
+      {/* Brand header (pr-12 clears the mobile drawer close button cleanly) */}
+      <div className="flex shrink-0 items-center justify-between px-4 pt-5 pr-14 pb-4 lg:pr-4">
         <Link
           to="/app/workspace"
           onClick={onNavigate}
@@ -108,12 +108,12 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         </Link>
       </div>
 
-      {/* Section 1: Prominent New chat button */}
-      <div className="px-3 pb-3">
+      {/* Section 1: Sober, crisp New chat action */}
+      <div className="shrink-0 px-3 pb-3">
         <button
           type="button"
           onClick={handleNewChat}
-          className="flex w-full items-center gap-2.5 rounded-lg border border-sidebar-border bg-sidebar-accent/75 px-3 py-2.5 text-sm font-medium text-sidebar-accent-foreground transition-colors hover:border-gold/50 hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none"
+          className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-sidebar-border/60 bg-sidebar-accent/60 px-3 py-2.5 text-sm font-medium text-sidebar-accent-foreground transition-colors hover:border-sidebar-border hover:bg-sidebar-accent focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none"
         >
           <SquarePen className="size-4 shrink-0 text-gold" aria-hidden="true" />
           <span>New chat</span>
@@ -121,13 +121,13 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       {/* Section 2: Collapsible Environments Accordion */}
-      <nav aria-label="Platform navigation" className="px-3 pb-2">
+      <nav aria-label="Platform navigation" className="shrink-0 px-3 pb-2">
         <button
           type="button"
           aria-expanded={environmentsOpen}
           aria-controls="sidebar-environments-list"
           onClick={() => setEnvironmentsOpen((open) => !open)}
-          className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium tracking-wider text-sidebar-foreground/70 uppercase transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none"
+          className="flex min-h-[44px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium tracking-wider text-sidebar-foreground/70 uppercase transition-colors hover:bg-sidebar-accent/55 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:min-h-[38px]"
         >
           <span className="font-data text-[0.68rem] tracking-[0.15em]">
             Environments
@@ -177,8 +177,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       </nav>
 
       {/* Section 3: Scrollable Recents */}
-      <div className="flex min-h-0 flex-1 flex-col border-t border-sidebar-border/60 px-3 pt-3">
-        <div className="flex items-center justify-between px-3 pb-2">
+      <div className="flex min-h-0 flex-1 flex-col border-t border-sidebar-border/45 px-3 pt-3">
+        <div className="flex shrink-0 items-center justify-between px-3 pb-2">
           <p className="eyebrow text-sidebar-foreground/50">Recents</p>
           {sessions.length > 0 ? (
             <span className="font-data text-[0.65rem] text-sidebar-foreground/45 tabular">
@@ -187,7 +187,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           ) : null}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
           {sessions.length === 0 ? (
             <div className="px-3 py-4 text-xs leading-relaxed text-sidebar-foreground/50">
               <p className="flex items-center gap-2 text-sidebar-foreground/60">
@@ -214,14 +214,14 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                         'flex items-center gap-1 rounded-lg transition-colors motion-reduce:transition-none',
                         isActive
                           ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground',
+                          : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/65 hover:text-sidebar-accent-foreground',
                       )}
                     >
                       <button
                         type="button"
                         onClick={() => handleOpenRecent(session.id)}
                         title={session.title}
-                        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2 pr-1 pl-3 text-left text-[0.82rem] focus-visible:outline-2 focus-visible:outline-sidebar-ring"
+                        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-lg py-2 pr-1 pl-3 text-left text-[0.82rem] focus-visible:outline-2 focus-visible:outline-sidebar-ring lg:min-h-[36px]"
                       >
                         <span className="truncate">{session.title}</span>
                       </button>
@@ -232,8 +232,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                         }
                         aria-label={`Delete chat: ${session.title}`}
                         className={cn(
-                          'mr-1 shrink-0 rounded-md p-1.5 text-sidebar-foreground/50 transition-opacity hover:bg-sidebar-border/70 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none',
-                          'opacity-70 sm:opacity-0 sm:group-hover:opacity-100',
+                          'mr-0.5 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-sidebar-foreground/50 transition-opacity hover:bg-sidebar-border/60 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:mr-1 lg:min-h-[30px] lg:min-w-[30px]',
+                          'opacity-75 sm:opacity-0 sm:group-hover:opacity-100',
                         )}
                       >
                         <Trash2 className="size-3.5" aria-hidden="true" />
@@ -248,14 +248,14 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       {/* Subtle utility links */}
-      <div className="border-t border-sidebar-border/60 px-3 py-2">
+      <div className="shrink-0 border-t border-sidebar-border/45 px-3 py-1.5">
         <ul className="flex items-center gap-1">
           <li className="flex-1">
             <Link
               to="/app"
               onClick={onNavigate}
               activeOptions={{ exact: true }}
-              className="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[0.72rem] text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground motion-reduce:transition-none"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground motion-reduce:transition-none lg:min-h-[34px]"
               activeProps={{
                 className:
                   'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
@@ -269,7 +269,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             <Link
               to="/app/roadmap"
               onClick={onNavigate}
-              className="flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[0.72rem] text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground motion-reduce:transition-none"
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground motion-reduce:transition-none lg:min-h-[34px]"
               activeProps={{
                 className:
                   'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
@@ -282,17 +282,17 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         </ul>
       </div>
 
-      {/* Bottom-left anchored User Profile card */}
+      {/* Bottom-left anchored User Profile card with mobile safe-area inset */}
       {profile ? (
         <div
           aria-label="User profile"
-          className="border-t border-sidebar-border/80 p-3"
+          className="shrink-0 border-t border-sidebar-border/55 px-3 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
         >
-          <div className="rounded-xl border border-sidebar-border/80 bg-sidebar-accent/55 p-2.5">
+          <div className="rounded-xl bg-sidebar-accent/45 p-2.5">
             <div className="flex items-center gap-2.5">
               <span
                 aria-hidden="true"
-                className="flex size-9 shrink-0 items-center justify-center rounded-full border border-gold/45 bg-graphite font-data text-xs font-medium text-gold"
+                className="flex size-9 shrink-0 items-center justify-center rounded-full border border-sidebar-border bg-graphite font-data text-xs font-medium text-gold"
               >
                 {profile.initials}
               </span>
@@ -304,7 +304,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                   {profile.email}
                 </p>
               </div>
-              <span className="shrink-0 rounded-full border border-gold/30 bg-gold/10 px-1.5 py-0.5 font-data text-[0.6rem] text-gold">
+              <span className="shrink-0 rounded-full bg-sidebar/75 px-2 py-0.5 font-data text-[0.62rem] text-sidebar-foreground/75">
                 {profile.tier}
               </span>
             </div>
@@ -312,7 +312,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               type="button"
               disabled={signingOut}
               onClick={() => void handleSignOut()}
-              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-sidebar-border/80 bg-sidebar/70 px-2.5 py-1.5 text-xs font-medium text-sidebar-foreground/85 transition-colors hover:border-gold/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 motion-reduce:transition-none"
+              className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-sidebar-border/60 bg-sidebar/60 px-2.5 py-2 text-xs font-medium text-sidebar-foreground/85 transition-colors hover:border-sidebar-border hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring disabled:opacity-60 motion-reduce:transition-none lg:min-h-[34px] lg:py-1.5"
             >
               <LogOut className="size-3.5 text-gold" aria-hidden="true" />
               <span>{signingOut ? 'Signing out…' : 'Sign out'}</span>

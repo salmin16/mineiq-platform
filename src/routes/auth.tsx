@@ -210,19 +210,19 @@ export function AuthPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
-      <div className="mx-auto w-full max-w-content px-4 pt-5 sm:px-6">
+    <div className="flex min-h-[100dvh] flex-col overflow-x-hidden bg-background pb-[env(safe-area-inset-bottom)]">
+      <div className="mx-auto w-full max-w-content px-4 pt-4 sm:px-6 sm:pt-5">
         <Link
           to="/"
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex min-h-[44px] items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           <ArrowLeft className="size-4" aria-hidden="true" /> Home
         </Link>
       </div>
 
       {/* Minimalist centered auth card */}
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10 sm:px-6">
-        <div className="rounded-2xl border border-border bg-card p-7 shadow-sm sm:p-8">
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-6 sm:px-6 sm:py-10">
+        <div className="w-full min-w-0 rounded-2xl border border-border/75 bg-card p-5 shadow-xs sm:p-8">
           {/* Centered MINEIQ logo above single clean heading */}
           <div className="flex flex-col items-center text-center">
             <Link to="/" aria-label="MINEIQ home">
@@ -248,7 +248,7 @@ export function AuthPage() {
                 aria-selected={mode === 'signin'}
                 onClick={() => switchMode('signin')}
                 className={cn(
-                  'rounded-md py-2 text-xs font-semibold transition-colors motion-reduce:transition-none',
+                  'min-h-[40px] rounded-md py-2 text-xs font-semibold transition-colors motion-reduce:transition-none sm:min-h-0',
                   mode === 'signin'
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -262,7 +262,7 @@ export function AuthPage() {
                 aria-selected={mode === 'signup'}
                 onClick={() => switchMode('signup')}
                 className={cn(
-                  'rounded-md py-2 text-xs font-semibold transition-colors motion-reduce:transition-none',
+                  'min-h-[40px] rounded-md py-2 text-xs font-semibold transition-colors motion-reduce:transition-none sm:min-h-0',
                   mode === 'signup'
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -355,7 +355,7 @@ export function AuthPage() {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     disabled={isSubmitting}
-                    className="h-10 bg-background"
+                    className="h-11 bg-background text-base sm:h-10 sm:text-sm"
                   />
                 </div>
               ) : null}
@@ -373,7 +373,7 @@ export function AuthPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={isSubmitting}
-                  className="h-10 bg-background"
+                  className="h-11 bg-background text-base sm:h-10 sm:text-sm"
                 />
               </div>
 
@@ -393,7 +393,7 @@ export function AuthPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     disabled={isSubmitting}
-                    className="h-10 bg-background pr-10"
+                    className="h-11 bg-background pr-11 text-base sm:h-10 sm:pr-10 sm:text-sm"
                   />
                   <button
                     type="button"
@@ -401,7 +401,7 @@ export function AuthPage() {
                     aria-label={
                       showPassword ? 'Hide password' : 'Show password'
                     }
-                    className="absolute inset-y-0 right-2.5 flex items-center text-muted-foreground hover:text-foreground"
+                    className="absolute inset-y-0 right-1 flex min-w-[40px] items-center justify-center text-muted-foreground hover:text-foreground"
                   >
                     {showPassword ? (
                       <EyeOff className="size-4" aria-hidden="true" />
@@ -473,7 +473,7 @@ export function AuthPage() {
               <Button
                 type="submit"
                 disabled={isSubmitting}
-                className="h-10 w-full bg-graphite text-graphite-foreground hover:bg-graphite-2"
+                className="h-11 w-full bg-graphite text-graphite-foreground hover:bg-graphite-2 sm:h-10"
               >
                 {isSubmitting ? (
                   <>
