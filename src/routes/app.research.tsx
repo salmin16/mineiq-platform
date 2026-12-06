@@ -1,6 +1,25 @@
 import { createFileRoute } from '@tanstack/react-router'
 
+import { EnvironmentAssistant } from '@/components/app/environment-assistant'
 import { EnvironmentOverview } from '@/components/app/environment-overview'
+
+const RESEARCH_STARTERS = [
+  {
+    label: 'Paste fill versus cemented rockfill',
+    prompt:
+      'Compare cemented paste backfill and cemented rockfill for deep underground stoping in a structured table covering strength, drainage, capital cost, cycle time and key risk factors.',
+  },
+  {
+    label: 'Tailings governance standards',
+    prompt:
+      'Outline the main technical and governance principles of the Global Industry Standard on Tailings Management (GISTM) and note where national mining regulations still take precedence.',
+  },
+  {
+    label: 'Bulk ore sorting applicability',
+    prompt:
+      'Summarise the technical evidence and orebody prerequisites for sensor-based bulk ore sorting in copper and gold operations, including key testwork stages before feasibility.',
+  },
+] as const
 
 const SOURCE_CATEGORIES = [
   { name: 'International bodies', items: 'ICMM · ILO · ISO' },
@@ -24,7 +43,21 @@ const SOURCE_CATEGORIES = [
 export const Route = createFileRoute('/app/research')({
   head: () => ({ meta: [{ title: 'Research | MINEIQ' }] }),
   component: () => (
-    <EnvironmentOverview id="research">
+    <EnvironmentOverview
+      id="research"
+      assistant={
+        <EnvironmentAssistant
+          environmentId="research"
+          environmentName="MINEIQ Research"
+          routeTo="/app/research"
+          specialist="Mining Research, Standards and Technical Literature"
+          title="Technical Literature Framing and Evidence Synthesis"
+          description="Compare mining methods, map engineering standards and distinguish general scientific principles from country-specific statutory requirements."
+          placeholder="Ask for a comparative technical review, testwork roadmap or standards comparison (note the project jurisdiction for regulatory questions)..."
+          starterPrompts={RESEARCH_STARTERS}
+        />
+      }
+    >
       <section
         aria-labelledby="rs-src"
         className="rounded-lg border border-border bg-card p-5"

@@ -31,8 +31,10 @@ function Privacy() {
         </h1>
         <div className="mt-8 space-y-5 leading-relaxed text-muted-foreground">
           <p>
-            MINEIQ is in its first release. There are no user accounts yet, and
-            nothing you enter is sent to a MINEIQ server.
+            MINEIQ currently runs without user accounts. Local calculations and
+            CSV datasets remain in your browser, while prompts submitted to the
+            active MINEIQ Intelligence Engine (mineiq-analyse) are processed by
+            our edge function to generate structured technical responses.
           </p>
           <ul className="list-disc space-y-2 pl-5">
             <li>
@@ -52,13 +54,17 @@ function Privacy() {
               be cleared from the dashboard at any time.
             </li>
             <li>
-              <strong className="text-foreground">Workspace questions</strong>{' '}
-              are analysed by on-device rules only; no AI provider receives them
-              in this release.
+              <strong className="text-foreground">
+                Intelligence Workspace and environment prompts
+              </strong>{' '}
+              are pre-routed locally and sent to the active MINEIQ Intelligence
+              Engine (mineiq-analyse) when you request a synthesis. Avoid
+              including confidential personal credentials or restricted client
+              secrets in guest sessions.
             </li>
           </ul>
           <p>
-            When accounts, project storage and the AI engine are introduced,
+            When user accounts and persistent project storage are introduced,
             this page will be replaced by a full privacy policy covering data
             retention, tenant isolation, account deletion and the obligations in
             the jurisdictions where MINEIQ operates.

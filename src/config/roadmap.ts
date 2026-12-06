@@ -52,14 +52,14 @@ export const MILESTONES: Milestone[] = [
     n: 4,
     title: 'Central intelligence engine',
     outcome:
-      'Real AI responses through a provider-agnostic orchestration layer.',
+      'Active MINEIQ Intelligence Engine (mineiq-analyse) powering live synthesis across the Intelligence Workspace and all six environments.',
     items: [
-      'Provider abstraction and model configuration',
-      'Specialist routing seeded by the current intake rules',
-      'Project context, follow-ups and streaming responses',
-      'Token, cost and usage tracking; rate limits',
+      'Live Supabase Edge Function synthesis (mineiq-analyse) active in all environments',
+      'Specialist routing seeded by the intake rules and environment context',
+      'Planned: persistent multi-turn follow-ups and streaming responses',
+      'Planned: token, cost and usage tracking with rate limits',
     ],
-    state: 'planned',
+    state: 'done',
   },
   {
     n: 5,

@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { EnvironmentAssistant } from '@/components/app/environment-assistant'
 import { PageHeader, StatusPill } from '@/components/app/status'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -32,6 +33,24 @@ export const Route = createFileRoute('/app/engineering')({
 })
 
 const CATEGORIES = Array.from(new Set(CALCULATORS.map((c) => c.category)))
+
+const ENGINEERING_STARTERS = [
+  {
+    label: 'Fragmentation and toe diagnosis',
+    prompt:
+      'Our open-pit bench blasts are producing oversize boulders and hard toe after moving into fresher granite. Apply EDSE to define missing inputs, ranked hypotheses and corrective options.',
+  },
+  {
+    label: 'Auxiliary airflow bottleneck',
+    prompt:
+      'Auxiliary face airflow dropped below design velocity in a 450 m development heading. Outline an EDSE diagnostic plan, measurements required and remediation trade-offs.',
+  },
+  {
+    label: 'Dewatering pump drop-off',
+    prompt:
+      'A multi-stage underground dewatering pump is delivering 18% less flow than curve at higher discharge pressure. Structure the diagnostic checks, probable causes and safe verification steps.',
+  },
+] as const
 
 function EngineeringPage() {
   const { calc } = Route.useSearch()
@@ -121,6 +140,18 @@ function EngineeringPage() {
         {/* key resets local input state when switching calculators */}
         <CalculatorPanel key={active.id} def={active} />
       </div>
+
+      <EnvironmentAssistant
+        environmentId="engineering"
+        environmentName="MINEIQ Engineering"
+        routeTo="/app/engineering"
+        specialist="Mining Engineering and EDSE Diagnostics"
+        title="Live Engineering Synthesis and EDSE Diagnostic Brief"
+        description="Combine deterministic calculator outputs with structured EDSE problem framing, missing-evidence checklists, ranked hypotheses and practical engineering trade-offs."
+        placeholder="Describe an operational bottleneck, equipment performance drop or engineering trade-off (include site parameters and jurisdiction where relevant)..."
+        starterPrompts={ENGINEERING_STARTERS}
+        contextNote={`Active calculator: ${active.name} (${active.category.replace(/&/g, 'and')})`}
+      />
 
       <EdseTeaser />
     </div>
@@ -448,13 +479,14 @@ function EdseTeaser() {
           <h2 className="font-sans text-base font-semibold tracking-normal">
             EDSE — Engineering Diagnosis and Solution Engine
           </h2>
-          <StatusPill status="planned" />
+          <StatusPill status="partial" />
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          The ten-step diagnosis workflow with Five Whys, fishbone, fault tree
-          and FMEA arrives with the AI engine. Today, the Intelligence Workspace
-          already identifies the specialist and lists the evidence EDSE will ask
-          for.
+          The MINEIQ Intelligence Engine (mineiq-analyse) is active and applies
+          EDSE principles — problem definition, missing evidence, classified
+          hypotheses and trade-offs — here and in the Intelligence Workspace.
+          Interactive Five Whys, fishbone, fault tree and FMEA worksheets remain
+          in development.
         </p>
       </div>
       <Button asChild variant="outline">

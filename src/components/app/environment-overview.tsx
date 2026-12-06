@@ -7,14 +7,18 @@ import { getEnvironment, type EnvironmentId } from '@/config/environments'
 import { cn } from '@/lib/utils'
 
 /**
- * Overview screen for an environment whose core is still in development.
- * Shows scope and status honestly, and links to what can be used today.
+ * Overview screen for an environment with live intelligence synthesis
+ * and staged roadmap capabilities. Shows scope and status clearly, and
+ * links to tools that can be used today.
  */
 export function EnvironmentOverview({
   id,
+  assistant,
   children,
 }: {
   id: EnvironmentId
+  /** Live environment synthesis card rendered prominently below the header. */
+  assistant?: React.ReactNode
   /** Optional environment-specific content that is genuinely usable today. */
   children?: React.ReactNode
 }) {
@@ -27,6 +31,8 @@ export function EnvironmentOverview({
         description={env.summary}
         actions={<StatusPill status={env.status} />}
       />
+
+      {assistant}
 
       <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
         <section
@@ -68,7 +74,9 @@ export function EnvironmentOverview({
             ))}
           </ul>
           <p className="mt-4 text-xs text-muted-foreground">
-            Core functionality lands in milestone {env.milestone}.{' '}
+            The MINEIQ Intelligence Engine (mineiq-analyse) is active in this
+            environment. Additional dedicated workflows land in milestone{' '}
+            {env.milestone}.{' '}
             <Link
               to="/app/roadmap"
               className="underline underline-offset-2 hover:text-foreground"
@@ -105,7 +113,8 @@ export function EnvironmentOverview({
 
       <section className="flex flex-col gap-4 rounded-lg border border-dashed border-gold/50 bg-gold-soft/50 p-5 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-gold-foreground">
-          Usable today: engineering calculators, dataset profiling and
+          Active today: MINEIQ Intelligence Engine synthesis, deterministic
+          engineering calculators, browser-based dataset profiling and
           specialist intake routing.
         </p>
         <div className="flex flex-wrap gap-2">

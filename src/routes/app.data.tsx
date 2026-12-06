@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { EnvironmentAssistant } from '@/components/app/environment-assistant'
 import { PageHeader, SampleTag, StatusPill } from '@/components/app/status'
 import { TrendChart } from '@/components/data/trend-chart'
 import { Button } from '@/components/ui/button'
@@ -44,6 +45,24 @@ export const Route = createFileRoute('/app/data')({
 })
 
 const MAX_BYTES = 10 * 1024 * 1024
+
+const DATA_STARTERS = [
+  {
+    label: 'Reconcile availability and tonnes',
+    prompt:
+      'Hoisted tonnes dropped 14% over 30 days while LHD availability declined from 87% to 75%. Build a structured investigation table separating mechanical, operational and data-quality causes.',
+  },
+  {
+    label: 'Grade and recovery variance',
+    prompt:
+      'Plant feed grade shows high shift-to-shift variability and three statistical outliers while recovery slipped 2.5 percentage points. Outline the sampling, reconciliation and metallurgical checks needed.',
+  },
+  {
+    label: 'Shift KPI monitoring framework',
+    prompt:
+      'Recommend a concise daily shift KPI table covering mine-to-mill tonnage, dilution, equipment utilisation and data-quality checks for an underground gold operation.',
+  },
+] as const
 
 function sampleDataset(): LoadedDataset {
   return {
@@ -173,6 +192,22 @@ function DataPage() {
           onDismiss={() => setLoad({ status: 'idle' })}
         />
       )}
+
+      <EnvironmentAssistant
+        environmentId="data"
+        environmentName="MINEIQ Data Intelligence"
+        routeTo="/app/data"
+        specialist="Mining Data Analytics and Operational Reconciliation"
+        title="Operational Data Interpretation and KPI Synthesis"
+        description="Translate column profiles, trend shifts, missing-data flags and outlier spikes into structured reconciliation checks and operational investigation plans."
+        placeholder="Describe a trend, outlier pattern or reconciliation gap from your dataset to receive a structured diagnostic and KPI review..."
+        starterPrompts={DATA_STARTERS}
+        contextNote={
+          dataset
+            ? `${dataset.name} (${dataset.table.rows.length.toLocaleString()} rows, ${dataset.table.headers.length} columns: ${dataset.table.headers.slice(0, 6).join(', ')})`
+            : undefined
+        }
+      />
     </div>
   )
 }

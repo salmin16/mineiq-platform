@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sync:watch": "powershell -ExecutionPolicy Bypass -File ./scripts/auto-sync.ps1"
   },
   "dependencies": {
     "@hookform/resolvers": "5.9.2",

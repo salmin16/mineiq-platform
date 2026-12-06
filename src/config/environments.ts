@@ -60,9 +60,15 @@ export const ENVIRONMENTS: MineEnvironment[] = [
       'Structured courses and learning paths from mining fundamentals to professional practice, adapting depth to the learner’s level.',
     icon: BookOpenText,
     to: '/app/academy',
-    status: 'planned',
+    status: 'partial',
     milestone: 8,
     capabilities: [
+      {
+        title: 'Live MINEIQ Intelligence synthesis',
+        detail:
+          'Concept explanations, worked derivations and study guides powered by mineiq-analyse.',
+        live: true,
+      },
       {
         title: 'Learning paths by discipline',
         detail: 'Beginner, intermediate, advanced and professional tracks.',
@@ -127,7 +133,13 @@ export const ENVIRONMENTS: MineEnvironment[] = [
       {
         title: 'Engineering calculators',
         detail:
-          'Drill & blast, processing, ventilation, pumping, haulage and economics.',
+          'Drilling and blasting, processing, ventilation, pumping, haulage and economics.',
+        live: true,
+      },
+      {
+        title: 'Live engineering synthesis and EDSE framing',
+        detail:
+          'Structured operational diagnosis, missing-evidence checks and trade-offs powered by mineiq-analyse.',
         live: true,
       },
       {
@@ -193,6 +205,12 @@ export const ENVIRONMENTS: MineEnvironment[] = [
         live: true,
       },
       {
+        title: 'Live operational data synthesis',
+        detail:
+          'Reconciliation guidance and KPI interpretation powered by mineiq-analyse.',
+        live: true,
+      },
+      {
         title: 'Excel, PDF and DOCX ingestion',
         detail: 'Server-side extraction for richer file formats.',
         live: false,
@@ -229,9 +247,15 @@ export const ENVIRONMENTS: MineEnvironment[] = [
       'Traceable research over a curated mining knowledge base: source discovery, literature summaries, evidence comparison and citations that are never invented.',
     icon: Library,
     to: '/app/research',
-    status: 'planned',
+    status: 'partial',
     milestone: 5,
     capabilities: [
+      {
+        title: 'Live technical literature synthesis',
+        detail:
+          'Structured comparisons of standards, methods and technical evidence powered by mineiq-analyse.',
+        live: true,
+      },
       {
         title: 'Knowledge base retrieval',
         detail: 'Vector search over ingested, attributed source documents.',
@@ -285,9 +309,15 @@ export const ENVIRONMENTS: MineEnvironment[] = [
       'Structured technical assessments and draft deliverables — scope, methodology, assumptions, findings and recommendations — clearly labelled as preliminary.',
     icon: FileSignature,
     to: '/app/consultancy',
-    status: 'planned',
+    status: 'partial',
     milestone: 8,
     capabilities: [
+      {
+        title: 'Live preliminary advisory synthesis',
+        detail:
+          'Structured scopes of work, risk registers and draft briefing sections powered by mineiq-analyse.',
+        live: true,
+      },
       {
         title: 'Assessment workflows',
         detail: 'Technical audits, risk assessments, due diligence support.',
@@ -331,9 +361,15 @@ export const ENVIRONMENTS: MineEnvironment[] = [
       'Source-attributed news, commodity observations and regulatory developments, filtered by the commodities, countries and topics you follow.',
     icon: Globe2,
     to: '/app/industry',
-    status: 'planned',
+    status: 'partial',
     milestone: 9,
     capabilities: [
+      {
+        title: 'Live industry and policy synthesis',
+        detail:
+          'Value-chain briefings, regulatory comparisons and operational trend analysis powered by mineiq-analyse.',
+        live: true,
+      },
       {
         title: 'Attributed news feeds',
         detail: 'Every item shows its publisher and publication date.',
@@ -366,7 +402,7 @@ export const ENVIRONMENTS: MineEnvironment[] = [
       'Gemstones',
       'Projects and exploration',
       'Technology and equipment',
-      'Investment and M&A',
+      'Investment and mergers and acquisitions',
       'Policy and regulation',
       'Sustainability',
       'Mine safety',

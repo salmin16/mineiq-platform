@@ -11,7 +11,14 @@ export interface ActivityItem {
   title: string
   detail: string
   at: number
-  to: '/app/engineering' | '/app/data' | '/app/workspace'
+  to:
+    | '/app/academy'
+    | '/app/engineering'
+    | '/app/data'
+    | '/app/research'
+    | '/app/consultancy'
+    | '/app/industry'
+    | '/app/workspace'
 }
 
 const KEY = 'mineiq.activity.v1'

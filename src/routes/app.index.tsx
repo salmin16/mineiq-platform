@@ -29,7 +29,7 @@ export const Route = createFileRoute('/app/')({
 const QUICK_STARTS = [
   {
     label: 'Bench blast powder factor',
-    detail: 'Drilling & Blasting',
+    detail: 'Drilling and Blasting',
     icon: Pickaxe,
     calc: 'blast-powder-factor',
   },

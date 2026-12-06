@@ -487,8 +487,9 @@ function Home() {
               Start with a calculation. Stay for the whole investigation.
             </h2>
             <p className="mt-4 text-graphite-foreground/75">
-              Six engineering calculators and dataset profiling are open now —
-              no account needed.
+              Live MINEIQ Intelligence Engine synthesis, six engineering
+              calculators and dataset profiling are open now — no account
+              needed.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -544,7 +545,7 @@ function Home() {
             ]}
           />
           <FooterCol
-            title="Legal & support"
+            title="Legal and support"
             links={[
               { label: 'Privacy', to: '/privacy' },
               { label: 'Support', to: '/privacy', hash: 'support' },
