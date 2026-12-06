@@ -4,7 +4,14 @@ import reactHooks from 'eslint-plugin-react-hooks'
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', '.netlify/**', '.tanstack/**', 'src/routeTree.gen.ts'],
+    ignores: [
+      'dist/**',
+      '.netlify/**',
+      '.tanstack/**',
+      'src/routeTree.gen.ts',
+      'supabase/functions/**',
+      'src/lib/supabase/functions/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

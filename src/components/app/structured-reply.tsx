@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 
-type Block =
+export type Block =
   | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
@@ -9,6 +9,14 @@ type Block =
   | { type: 'code'; language: string; content: string }
   | { type: 'hr' }
   | { type: 'paragraph'; text: string }
+
+export function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+}
 
 function splitTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '')
@@ -24,7 +32,7 @@ function isTableSeparator(line: string): boolean {
   )
 }
 
-function parseStructuredReply(input: string): Block[] {
+export function parseStructuredReply(input: string): Block[] {
   const lines = input.replace(/\r\n/g, '\n').split('\n')
   const blocks: Block[] = []
   let i = 0
