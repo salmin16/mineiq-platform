@@ -41,8 +41,10 @@ import { ENVIRONMENTS } from '@/config/environments'
 import { SPECIALISTS } from '@/config/specialists'
 import { SAMPLE_PROJECTS } from '@/fixtures'
 import { logActivity } from '@/lib/activity'
+import { getUserDisplayProfile, useAuth } from '@/lib/auth'
 import { KIND_LABEL, analyseQuery, type IntakeResult } from '@/lib/intake'
 import { SUPABASE_URL, getSupabaseFunctionHeaders } from '@/lib/supabase'
+import { buildWorkspaceGreeting } from '@/lib/workspace-greetings'
 import {
   ACCEPTED_FILE_INPUT,
   MAX_ATTACHMENTS,
@@ -161,11 +163,20 @@ export function WorkspacePage() {
   const { q } = Route.useSearch()
   const navigate = useNavigate({ from: '/app/workspace' })
 
-  const { sessions, activeSessionId } = useWorkspaceSessions()
+  const { sessions, activeSessionId, newChatCount } = useWorkspaceSessions()
+  const { user } = useAuth()
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
     [sessions, activeSessionId],
   )
+  const greeting = useMemo(() => {
+    const profile = user ? getUserDisplayProfile(user) : null
+    return buildWorkspaceGreeting({
+      userName: profile?.name,
+      sessions,
+      newChatCount,
+    })
+  }, [user, sessions, newChatCount])
 
   const [draft, setDraft] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
@@ -655,20 +666,18 @@ export function WorkspacePage() {
           : 'min-h-[calc(100vh-7.5rem)] justify-center',
       )}
     >
-      {/* Clean centered welcome state OR chronological multi-turn thread */}
+      {/* Clean personalized welcome state OR chronological multi-turn thread */}
       {!hasMessages ? (
         <div className="flex flex-col gap-7 py-8 sm:py-12">
-          <div className="space-y-2.5 text-center">
-            <p className="eyebrow text-gold-strong">
-              MINEIQ Intelligence Engine
-            </p>
-            <h1 className="text-3xl font-medium tracking-tight text-foreground sm:text-[2.35rem] sm:leading-tight">
-              Intelligence Workspace
+          <div className="space-y-2 text-center">
+            <h1 className="text-3xl font-medium tracking-tight text-foreground sm:text-[2.25rem] sm:leading-tight">
+              {greeting.heading}
             </h1>
-            <p className="mx-auto max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
-              Ask a mining question, upload reports and spreadsheets, or
-              generate technical diagrams.
-            </p>
+            {greeting.subtitle ? (
+              <p className="mx-auto max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+                {greeting.subtitle}
+              </p>
+            ) : null}
           </div>
 
           <WorkspaceComposer

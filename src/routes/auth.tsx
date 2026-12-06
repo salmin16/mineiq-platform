@@ -9,7 +9,6 @@ import {
   EyeOff,
   Loader2,
   MailCheck,
-  ShieldCheck,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -25,6 +24,7 @@ import {
   useAuth,
   validatePasswordStrength,
 } from '@/lib/auth'
+import { resetNewChatGreetingCounter } from '@/lib/workspace-sessions'
 import { cn } from '@/lib/utils'
 
 type AuthMode = 'signin' | 'signup'
@@ -45,7 +45,7 @@ export const Route = createFileRoute('/auth')({
         ? sanitizeRedirectPath(search.redirect)
         : undefined,
   }),
-  head: () => ({ meta: [{ title: 'Sign up and Sign in | MINEIQ' }] }),
+  head: () => ({ meta: [{ title: 'Sign in and Sign up | MINEIQ' }] }),
   component: AuthPage,
 })
 
@@ -122,7 +122,8 @@ export function AuthPage() {
     // Bot and automation checks: reject filled honeypot or sub-500ms automated bursts
     if (
       honeypot.trim().length > 0 ||
-      (mountedAtRef.current > 0 && now - mountedAtRef.current < MIN_HUMAN_SUBMIT_MS)
+      (mountedAtRef.current > 0 &&
+        now - mountedAtRef.current < MIN_HUMAN_SUBMIT_MS)
     ) {
       setError(
         'Verification check did not pass. Please confirm your details and submit again.',
@@ -138,7 +139,7 @@ export function AuthPage() {
 
     if (mode === 'signup') {
       if (!fullName.trim() || fullName.trim().length < 2) {
-        setError('Enter your name or professional title (for example, Eng. Mwenesi).')
+        setError('Enter your full name.')
         return
       }
       if (!passwordStrength.valid) {
@@ -155,7 +156,6 @@ export function AuthPage() {
     setIsSubmitting(true)
 
     try {
-      // Optional provider verification hook (e.g. Cloudflare Turnstile token if mounted)
       const captchaToken =
         typeof window !== 'undefined'
           ? (
@@ -178,6 +178,7 @@ export function AuthPage() {
           toast.success('Account created — check your email to confirm')
           return
         }
+        resetNewChatGreetingCounter()
         toast.success('Welcome to MINEIQ')
         void navigate({ to: safeRedirect as '/app/workspace', replace: true })
       } else {
@@ -187,6 +188,7 @@ export function AuthPage() {
           captchaToken,
         })
         setFailedAttempts(0)
+        resetNewChatGreetingCounter()
         toast.success('Signed in to MINEIQ')
         void navigate({ to: safeRedirect as '/app/workspace', replace: true })
       }
@@ -209,46 +211,31 @@ export function AuthPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
-      {/* Top bar */}
-      <header className="bg-graphite">
-        <div className="mx-auto flex max-w-content items-center justify-between px-4 py-4 sm:px-6">
-          <Link to="/" aria-label="MINEIQ home">
-            <Logo />
-          </Link>
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 text-sm text-graphite-foreground/75 transition-colors hover:text-gold"
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" /> Home
-          </Link>
-        </div>
-      </header>
+      <div className="mx-auto w-full max-w-content px-4 pt-5 sm:px-6">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" /> Home
+        </Link>
+      </div>
 
-      {/* Centered executive auth card */}
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-12 sm:px-6">
-        <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-          {/* Graphite header accent */}
-          <div className="relative overflow-hidden bg-graphite px-6 py-6 text-graphite-foreground">
-            <div
-              className="pointer-events-none absolute inset-0 survey-grid opacity-55"
-              aria-hidden="true"
-            />
-            <div className="relative">
-              <p className="eyebrow text-gold">Account access</p>
-              <h1 className="mt-1.5 text-2xl font-medium text-white">
-                {mode === 'signup'
-                  ? 'Create your MINEIQ account'
-                  : 'Sign in to MINEIQ'}
-              </h1>
-              <p className="mt-1 text-xs leading-relaxed text-graphite-foreground/75">
-                {mode === 'signup'
-                  ? 'Access the Intelligence Workspace, engineering calculators and live synthesis across all six environments.'
-                  : 'Continue directly to your Intelligence Workspace and saved sessions.'}
-              </p>
-            </div>
+      {/* Minimalist centered auth card */}
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10 sm:px-6">
+        <div className="rounded-2xl border border-border bg-card p-7 shadow-sm sm:p-8">
+          {/* Centered MINEIQ logo above single clean heading */}
+          <div className="flex flex-col items-center text-center">
+            <Link to="/" aria-label="MINEIQ home">
+              <Logo tone="dark" />
+            </Link>
+            <h1 className="mt-5 text-2xl font-medium tracking-tight text-foreground">
+              {mode === 'signup'
+                ? 'Create your MINEIQ account'
+                : 'Sign in to MINEIQ'}
+            </h1>
           </div>
 
-          <div className="space-y-5 p-6">
+          <div className="mt-6 space-y-5">
             {/* Segmented Sign in / Sign up toggle */}
             <div
               role="tablist"
@@ -301,11 +288,11 @@ export function AuthPage() {
                       Check your email to confirm your account
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-foreground/80">
-                      We sent a verification link to{' '}
+                      Verification link sent to{' '}
                       <strong className="font-semibold">
                         {confirmationEmail}
                       </strong>
-                      . Confirm your email address, then return here to sign in.
+                      .
                     </p>
                   </div>
                 </div>
@@ -356,7 +343,7 @@ export function AuthPage() {
               {mode === 'signup' ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="auth-name" className="text-xs font-medium">
-                    Full name or professional title
+                    Full name
                   </Label>
                   <Input
                     id="auth-name"
@@ -364,7 +351,7 @@ export function AuthPage() {
                     required
                     maxLength={100}
                     autoComplete="name"
-                    placeholder="e.g. Eng. Mwenesi"
+                    placeholder="Your full name"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     disabled={isSubmitting}
@@ -382,7 +369,7 @@ export function AuthPage() {
                   type="email"
                   required
                   autoComplete="email"
-                  placeholder="name@company.com"
+                  placeholder="name@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={isSubmitting}
@@ -402,11 +389,7 @@ export function AuthPage() {
                     autoComplete={
                       mode === 'signup' ? 'new-password' : 'current-password'
                     }
-                    placeholder={
-                      mode === 'signup'
-                        ? 'At least 9 characters with mixed case, number and symbol'
-                        : 'Enter your password'
-                    }
+                    placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     disabled={isSubmitting}
@@ -428,7 +411,7 @@ export function AuthPage() {
                   </button>
                 </div>
 
-                {/* Live password strength requirements on Sign up */}
+                {/* Live password rule feedback on Sign up */}
                 {mode === 'signup' ? (
                   <div
                     className="mt-2.5 rounded-lg border border-border bg-muted/40 p-3"
@@ -436,7 +419,7 @@ export function AuthPage() {
                   >
                     <div className="flex items-center justify-between text-[0.7rem]">
                       <span className="font-medium text-foreground/85">
-                        Password security requirements
+                        Password requirements
                       </span>
                       <span className="font-data text-muted-foreground">
                         {passwordStrength.score}/5
@@ -505,24 +488,6 @@ export function AuthPage() {
                 )}
               </Button>
             </form>
-
-            <div className="flex items-start gap-2 border-t border-border/70 pt-4 text-[0.74rem] leading-relaxed text-muted-foreground">
-              <ShieldCheck
-                className="mt-0.5 size-3.5 shrink-0 text-gold-strong"
-                aria-hidden="true"
-              />
-              <p>
-                Protected by Supabase Authentication with strict password
-                verification and safe redirect validation. See{' '}
-                <Link
-                  to="/privacy"
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
-                  Privacy and support
-                </Link>
-                .
-              </p>
-            </div>
           </div>
         </div>
       </main>

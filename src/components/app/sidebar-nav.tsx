@@ -20,7 +20,9 @@ import {
 import { getUserDisplayProfile, signOut, useAuth } from '@/lib/auth'
 import {
   deleteWorkspaceSession,
+  resetNewChatGreetingCounter,
   setActiveWorkspaceSessionId,
+  startNewWorkspaceChat,
   useWorkspaceSessions,
 } from '@/lib/workspace-sessions'
 import { cn } from '@/lib/utils'
@@ -49,7 +51,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const [signingOut, setSigningOut] = useState(false)
 
   const handleNewChat = () => {
-    setActiveWorkspaceSessionId(null)
+    startNewWorkspaceChat()
     onNavigate?.()
     void navigate({ to: '/app/workspace', search: { q: undefined } })
   }
@@ -75,6 +77,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     setSigningOut(true)
     try {
       await signOut()
+      resetNewChatGreetingCounter()
       toast.success('Signed out')
       onNavigate?.()
       void navigate({ to: '/', replace: true })

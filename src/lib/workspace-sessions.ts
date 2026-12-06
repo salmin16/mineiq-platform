@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 export const SESSIONS_STORAGE_KEY = 'mineiq.workspace.sessions.v1'
 export const ACTIVE_SESSION_STORAGE_KEY = 'mineiq.workspace.activeSession.v1'
+export const NEW_CHAT_COUNT_STORAGE_KEY = 'mineiq.workspace.newChatCount.v1'
 
 const SESSIONS_EVENT = 'mineiq:workspace-sessions'
 
@@ -222,15 +223,18 @@ export function formatSessionTime(timestamp: number): string {
 interface StoreSnapshot {
   sessions: ConversationSession[]
   activeSessionId: string | null
+  newChatCount: number
 }
 
 const SERVER_SNAPSHOT: StoreSnapshot = {
   sessions: [],
   activeSessionId: null,
+  newChatCount: 0,
 }
 
 let cachedRawSessions: string | null | undefined = undefined
 let cachedRawActive: string | null | undefined = undefined
+let cachedRawNewChatCount: string | null | undefined = undefined
 let cachedSnapshot: StoreSnapshot = SERVER_SNAPSHOT
 
 function emitStoreChange(): void {
@@ -243,23 +247,32 @@ function getClientSnapshot(): StoreSnapshot {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT
   let rawSessions: string | null
   let rawActive: string | null
+  let rawNewChatCount: string | null
   try {
     rawSessions = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
     rawActive = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
+    rawNewChatCount = window.sessionStorage.getItem(NEW_CHAT_COUNT_STORAGE_KEY)
   } catch {
     return SERVER_SNAPSHOT
   }
 
-  if (rawSessions !== cachedRawSessions || rawActive !== cachedRawActive) {
+  if (
+    rawSessions !== cachedRawSessions ||
+    rawActive !== cachedRawActive ||
+    rawNewChatCount !== cachedRawNewChatCount
+  ) {
     cachedRawSessions = rawSessions
     cachedRawActive = rawActive
+    cachedRawNewChatCount = rawNewChatCount
     const sessions = loadSessions()
     const activeExists = rawActive
       ? sessions.some((s) => s.id === rawActive)
       : false
+    const parsedCount = Number.parseInt(rawNewChatCount ?? '0', 10)
     cachedSnapshot = {
       sessions,
       activeSessionId: activeExists ? rawActive : null,
+      newChatCount: Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : 0,
     }
   }
 
@@ -308,9 +321,38 @@ export function setActiveWorkspaceSessionId(id: string | null): void {
   emitStoreChange()
 }
 
+export function startNewWorkspaceChat(): void {
+  saveActiveSessionId(null)
+  if (typeof window !== 'undefined') {
+    try {
+      const prev = Number.parseInt(
+        window.sessionStorage.getItem(NEW_CHAT_COUNT_STORAGE_KEY) ?? '0',
+        10,
+      )
+      const next = Number.isFinite(prev) && prev > 0 ? prev + 1 : 1
+      window.sessionStorage.setItem(NEW_CHAT_COUNT_STORAGE_KEY, String(next))
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }
+  emitStoreChange()
+}
+
+export function resetNewChatGreetingCounter(): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }
+  emitStoreChange()
+}
+
 export function useWorkspaceSessions(): {
   sessions: ConversationSession[]
   activeSessionId: string | null
+  newChatCount: number
   ready: boolean
 } {
   const snapshot = useSyncExternalStore(
@@ -326,6 +368,7 @@ export function useWorkspaceSessions(): {
   return {
     sessions: snapshot.sessions,
     activeSessionId: snapshot.activeSessionId,
+    newChatCount: snapshot.newChatCount,
     ready,
   }
 }
