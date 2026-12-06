@@ -3,10 +3,10 @@ import {
   AlertTriangle,
   ArrowRight,
   Calculator,
-  CircleDashed,
   ClipboardList,
   CornerDownLeft,
   Gauge,
+  Loader2,
   MapPin,
   Paperclip,
   Ruler,
@@ -43,6 +43,13 @@ const LEVELS = ['Beginner', 'Intermediate', 'Advanced', 'Professional'] as const
 
 const selectClass =
   'h-9 w-full rounded-md border border-input bg-card px-2.5 text-sm'
+
+const SUPABASE_URL =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+  'https://upmrmmppddkjstbxfnqvi.supabase.co'
+
+const SUPABASE_PUBLISHABLE_KEY = import.meta.env
+  .VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
 
 function WorkspacePage() {
   const { q } = Route.useSearch()
@@ -96,31 +103,6 @@ function WorkspacePage() {
         title="Intelligence Workspace"
         description="Describe a question or an operational problem. MINEIQ identifies the discipline, project jurisdiction and stated quantities, then lists the evidence a specialist needs before giving site-specific advice."
       />
-
-      <div
-        role="note"
-        className="flex gap-3 rounded-lg border border-border bg-card p-4 text-sm"
-      >
-        <CircleDashed
-          className="mt-0.5 size-4 shrink-0 text-gold-strong"
-          aria-hidden="true"
-        />
-        <p className="text-muted-foreground">
-          <strong className="font-semibold text-foreground">
-            AI responses are not connected yet.
-          </strong>{' '}
-          This release runs transparent, on-device intake rules only — no
-          generated answer is shown, and nothing leaves your browser. The AI
-          engine uses this same routing when it lands (
-          <Link
-            to="/app/roadmap"
-            className="underline underline-offset-2 hover:text-foreground"
-          >
-            milestone 4
-          </Link>
-          ).
-        </p>
-      </div>
 
       <div className="grid gap-6 xl:grid-cols-[1fr_17rem]">
         <form
@@ -307,6 +289,94 @@ function IntakeView({
     result.matches.slice(0, 3).some((m) => m.specialist.id === c.specialistId),
   )
   const envName = ENVIRONMENTS.find((e) => e.id === environment)?.shortName
+  const specialistName = result.primary?.specialist.name
+
+  const [aiReply, setAiReply] = useState<string | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
+  const [isAnalysing, setIsAnalysing] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function fetchIntelligence() {
+      setIsAnalysing(true)
+      setAiError(null)
+      setAiReply(null)
+
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        }
+        if (SUPABASE_PUBLISHABLE_KEY) {
+          headers.apikey = SUPABASE_PUBLISHABLE_KEY
+          headers.Authorization = `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+        }
+
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            prompt: query,
+            environment: envName || 'Central Intelligence Workspace',
+            specialist: specialistName || 'Automatic Specialist Routing',
+            jurisdiction: jurisdiction || undefined,
+            commodity: result.commodity || project?.commodity || undefined,
+            miningMethod: project?.method || undefined,
+            units: 'SI',
+            experienceLevel: level,
+            queryType: KIND_LABEL[result.kind],
+            edseRequired: result.edse,
+            safetyCritical: result.safetyCritical,
+            missingEvidence: missing,
+          }),
+        })
+
+        const data = await res.json()
+        if (!res.ok) {
+          throw new Error(
+            data?.error || `Analysis request failed with status ${res.status}.`,
+          )
+        }
+
+        if (!cancelled) {
+          setAiReply(
+            String(data?.reply || '').trim() ||
+              'No response text was returned by the intelligence engine.',
+          )
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setAiError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to reach MINEIQ intelligence engine.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsAnalysing(false)
+        }
+      }
+    }
+
+    void fetchIntelligence()
+    return () => {
+      cancelled = true
+    }
+  }, [
+    query,
+    envName,
+    specialistName,
+    jurisdiction,
+    result.commodity,
+    result.kind,
+    result.edse,
+    result.safetyCritical,
+    project?.commodity,
+    project?.method,
+    level,
+    missing,
+  ])
 
   return (
     <section
@@ -393,6 +463,50 @@ function IntakeView({
         </div>
       ) : null}
 
+      <div className="rounded-xl border border-border bg-card p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <Sparkles
+              className="size-4 text-gold-strong"
+              aria-hidden="true"
+            />
+            MINEIQ Intelligence Synthesis
+          </p>
+          <span className="text-xs text-muted-foreground">
+            {specialistName || 'General Mining Intelligence'} · {level}
+          </span>
+        </div>
+
+        {isAnalysing ? (
+          <div className="flex items-center gap-3 py-6 text-sm text-muted-foreground">
+            <Loader2
+              className="size-4 animate-spin text-gold-strong"
+              aria-hidden="true"
+            />
+            Analysing operational context, jurisdiction rules and engineering
+            constraints…
+          </div>
+        ) : aiError ? (
+          <div
+            role="alert"
+            className="mt-4 flex gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-foreground"
+          >
+            <AlertTriangle
+              className="mt-0.5 size-4 shrink-0 text-destructive"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-semibold">Intelligence engine error</p>
+              <p className="mt-1 text-muted-foreground">{aiError}</p>
+            </div>
+          </div>
+        ) : aiReply ? (
+          <div className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
+            {aiReply}
+          </div>
+        ) : null}
+      </div>
+
       <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
         <div className="rounded-lg border border-border bg-card p-5">
           <p className="flex items-center gap-2 text-sm font-semibold">
@@ -470,12 +584,12 @@ function IntakeView({
                 className="size-4 text-muted-foreground"
                 aria-hidden="true"
               />{' '}
-              Not available yet
+              Planned capabilities
             </p>
             <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-              <li>Generated answer and follow-ups</li>
-              <li>Citations from the knowledge base</li>
-              <li>Save, export and feedback on responses</li>
+              <li>Multi-turn follow-up history and saved sessions</li>
+              <li>Verified document citations from the knowledge base</li>
+              <li>Structured report export and response feedback</li>
             </ul>
           </div>
           {project ? (
