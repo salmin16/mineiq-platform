@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   Download,
@@ -16,14 +15,18 @@ import {
   Image as ImageIcon,
   Loader2,
   Mic,
+  MoreHorizontal,
   Paperclip,
   Pencil,
   Plus,
   RotateCcw,
+  Share2,
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Volume2,
   VolumeX,
   X,
@@ -31,15 +34,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import {
+  ShareChatDialog,
+  type ActiveShareState,
+} from '@/components/app/share-chat-dialog'
 import { StructuredReply } from '@/components/app/structured-reply'
 import { ActionTooltip } from '@/components/ui/action-tooltip'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Label } from '@/components/ui/label'
 import {
   Popover,
@@ -53,8 +54,14 @@ import { SAMPLE_PROJECTS } from '@/fixtures'
 import { logActivity } from '@/lib/activity'
 import { getUserDisplayProfile, useAuth } from '@/lib/auth'
 import { KIND_LABEL, analyseQuery } from '@/lib/intake'
+import {
+  prepareSharedTurnSnapshotSync,
+  sharePublicLinkViaNativeBrowser,
+  syncSharedChatToSupabase,
+} from '@/lib/shared-chats'
 import { SUPABASE_URL, getSupabaseFunctionHeaders } from '@/lib/supabase'
 import { buildWorkspaceGreeting } from '@/lib/workspace-greetings'
+import { isMobileSharePreferred } from '@/lib/workspace-share'
 import {
   buildAdaptiveUserMemory,
   buildDynamicFollowUpPrompts,
@@ -186,6 +193,8 @@ export function WorkspacePage() {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(
     null,
   )
+  const [activeTurnShare, setActiveTurnShare] =
+    useState<ActiveShareState | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
@@ -802,6 +811,67 @@ export function WorkspacePage() {
     return detectPreferredLanguage(sample, sessions).code
   }, [draft, latestUserMessage, sessions])
 
+  const handleFeedbackMessage = useCallback(
+    (messageId: string, nextFeedback: 'good' | 'bad') => {
+      if (!activeSession) return
+      let recorded: 'good' | 'bad' | undefined = nextFeedback
+      const updatedMessages = activeSession.messages.map((m) => {
+        if (m.id !== messageId) return m
+        recorded = m.feedback === nextFeedback ? undefined : nextFeedback
+        return { ...m, feedback: recorded }
+      })
+      upsertWorkspaceSession({
+        ...activeSession,
+        messages: updatedMessages,
+      })
+      if (recorded === 'good') {
+        toast.success('Good response recorded')
+      } else if (recorded === 'bad') {
+        toast.success('Bad response recorded')
+      }
+    },
+    [activeSession],
+  )
+
+  const handleShareTurn = useCallback(
+    (params: {
+      question?: string | null
+      questionTimestamp?: number
+      assistantMessage: ChatMessage
+    }) => {
+      const prepared = prepareSharedTurnSnapshotSync(params)
+      const shareState: ActiveShareState = {
+        turnSource: params,
+        record: prepared.record,
+        url: prepared.url,
+      }
+
+      void syncSharedChatToSupabase(prepared.record).then((synced) => {
+        if (synced.storage === 'supabase') {
+          setActiveTurnShare((current) =>
+            current && current.record.token === synced.token
+              ? { ...current, record: synced }
+              : current,
+          )
+        }
+      })
+
+      setActiveTurnShare(shareState)
+      if (isMobileSharePreferred()) {
+        void sharePublicLinkViaNativeBrowser({
+          title: prepared.record.title,
+          url: prepared.url,
+        }).then((outcome) => {
+          if (outcome === 'shared') {
+            toast.success('Public link shared')
+            setActiveTurnShare(null)
+          }
+        })
+      }
+    },
+    [],
+  )
+
   const activeSpeakingMessageId = useMemo(() => {
     if (!speakingMessageId) return null
     return messages.some((m) => m.id === speakingMessageId)
@@ -889,10 +959,10 @@ export function WorkspacePage() {
                 )
               }
 
-              const precedingUserPrompt =
-                [...messages.slice(0, index)]
-                  .reverse()
-                  .find((m) => m.role === 'user')?.content ?? ''
+              const precedingUserMessage = [...messages.slice(0, index)]
+                .reverse()
+                .find((m) => m.role === 'user')
+              const precedingUserPrompt = precedingUserMessage?.content ?? ''
               const isLatestAssistant =
                 index === messages.length - 1 && showFollowUps
 
@@ -903,6 +973,16 @@ export function WorkspacePage() {
                   prompt={precedingUserPrompt}
                   isSpeaking={activeSpeakingMessageId === message.id}
                   onToggleSpeak={() => handleToggleSpeak(message)}
+                  onFeedback={(rating) =>
+                    handleFeedbackMessage(message.id, rating)
+                  }
+                  onShareTurn={() =>
+                    handleShareTurn({
+                      question: precedingUserPrompt,
+                      questionTimestamp: precedingUserMessage?.timestamp,
+                      assistantMessage: message,
+                    })
+                  }
                   onRetry={
                     message.error ? () => handleRetryError(index) : undefined
                   }
@@ -999,6 +1079,13 @@ export function WorkspacePage() {
           </div>
         </>
       )}
+
+      {/* Shareable public link modal for individual question and answer turns */}
+      <ShareChatDialog
+        shareState={activeTurnShare}
+        onClose={() => setActiveTurnShare(null)}
+        onShareStateChange={setActiveTurnShare}
+      />
     </div>
   )
 }
@@ -1189,6 +1276,8 @@ function AssistantMessageCard({
   prompt,
   isSpeaking,
   onToggleSpeak,
+  onFeedback,
+  onShareTurn,
   onRetry,
   followUps,
   onFollowUp,
@@ -1197,14 +1286,25 @@ function AssistantMessageCard({
   prompt: string
   isSpeaking: boolean
   onToggleSpeak: () => void
+  onFeedback: (rating: 'good' | 'bad') => void
+  onShareTurn: () => void
   onRetry?: () => void
   followUps?: string[]
   onFollowUp?: (prompt: string) => void
 }) {
   const [copied, setCopied] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<string | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [moreView, setMoreView] = useState<'menu' | 'export'>('menu')
   const copyTimerRef = useRef<number | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
+
+  const handleMoreOpenChange = (open: boolean) => {
+    setMoreOpen(open)
+    if (!open) {
+      setMoreView('menu')
+    }
+  }
 
   useEffect(() => {
     return () => {
@@ -1382,116 +1482,303 @@ function AssistantMessageCard({
             data-export-ignore="true"
             className="space-y-3 border-t border-border/70 pt-4"
           >
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1">
+              {/* Copy */}
+              <ActionTooltip label={copied ? 'Copied' : 'Copy'} side="top">
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  title={copied ? 'Copied' : 'Copy'}
+                  aria-label={copied ? 'Copied' : 'Copy'}
+                  className={cn(
+                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                    copied
+                      ? 'bg-muted/75 text-foreground'
+                      : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
+                  )}
+                >
+                  {copied ? (
+                    <>
+                      <Check
+                        className="size-4 text-success"
+                        aria-hidden="true"
+                      />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <Copy className="size-4" aria-hidden="true" />
+                  )}
+                </button>
+              </ActionTooltip>
+
+              {/* Listen / Stop listening */}
               <ActionTooltip
                 label={isSpeaking ? 'Stop listening' : 'Listen'}
                 side="top"
               >
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  size="sm"
                   onClick={onToggleSpeak}
                   title={isSpeaking ? 'Stop listening' : 'Listen'}
                   aria-label={isSpeaking ? 'Stop listening' : 'Listen'}
                   aria-pressed={isSpeaking}
                   className={cn(
-                    'min-h-[38px] rounded-lg px-2.5 text-xs sm:min-h-7 sm:h-7',
+                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
                     isSpeaking
-                      ? 'border-gold/55 bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
-                      : undefined,
+                      ? 'border border-gold/50 bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
+                      : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
                   )}
                 >
                   {isSpeaking ? (
                     <>
-                      <VolumeX className="size-3.5 text-gold-strong" /> Stop
+                      <VolumeX
+                        className="size-4 text-gold-strong"
+                        aria-hidden="true"
+                      />
+                      <span>Listening</span>
                     </>
                   ) : (
-                    <>
-                      <Volume2 className="size-3.5" /> Listen
-                    </>
+                    <Volume2 className="size-4" aria-hidden="true" />
                   )}
-                </Button>
+                </button>
               </ActionTooltip>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void handleCopy()}
-                className="min-h-[38px] rounded-lg px-2.5 text-xs sm:min-h-7 sm:h-7"
+              {/* Good response */}
+              <ActionTooltip
+                label={
+                  message.feedback === 'good'
+                    ? 'Good response recorded'
+                    : 'Good response'
+                }
+                side="top"
               >
-                {copied ? (
-                  <>
-                    <Check className="size-3.5 text-success" /> Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3.5" /> Copy
-                  </>
-                )}
-              </Button>
-
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={exportingFormat !== null}
-                    className="min-h-[38px] rounded-lg px-2.5 text-xs sm:min-h-7 sm:h-7"
-                  >
-                    {exportingFormat ? (
-                      <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
-                    ) : (
-                      <Download className="size-3.5" />
-                    )}
-                    <span>Export</span>
-                    <ChevronDown className="size-3 text-muted-foreground" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  collisionPadding={12}
-                  className="w-48 max-w-[calc(100vw-2rem)]"
+                <button
+                  type="button"
+                  onClick={() => onFeedback('good')}
+                  title={
+                    message.feedback === 'good'
+                      ? 'Good response recorded'
+                      : 'Good response'
+                  }
+                  aria-label="Good response"
+                  aria-pressed={message.feedback === 'good'}
+                  className={cn(
+                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                    message.feedback === 'good'
+                      ? 'border border-gold/45 bg-gold-soft/75 text-gold-foreground'
+                      : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
+                  )}
                 >
-                  <DropdownMenuItem
-                    onSelect={() => void runExport('docx')}
-                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
-                  >
-                    <FileText className="size-3.5 text-gold-strong" />
-                    Word (.docx)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => void runExport('xlsx')}
-                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
-                  >
-                    <FileSpreadsheet className="size-3.5 text-gold-strong" />
-                    Excel (.xlsx)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => void runExport('pdf')}
-                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
-                  >
-                    <FileText className="size-3.5 text-gold-strong" />
-                    PDF (.pdf)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => void runExport('png')}
-                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
-                  >
-                    <FileImage className="size-3.5 text-gold-strong" />
-                    PNG Image (.png)
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => void runExport('md')}
-                    className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
-                  >
-                    <FileCode2 className="size-3.5 text-gold-strong" />
-                    Markdown (.md)
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                  <ThumbsUp
+                    className={cn(
+                      'size-4',
+                      message.feedback === 'good' ? 'text-gold-strong' : '',
+                    )}
+                    aria-hidden="true"
+                  />
+                  {message.feedback === 'good' ? (
+                    <span>Good response recorded</span>
+                  ) : null}
+                </button>
+              </ActionTooltip>
+
+              {/* Bad response */}
+              <ActionTooltip
+                label={
+                  message.feedback === 'bad'
+                    ? 'Bad response recorded'
+                    : 'Bad response'
+                }
+                side="top"
+              >
+                <button
+                  type="button"
+                  onClick={() => onFeedback('bad')}
+                  title={
+                    message.feedback === 'bad'
+                      ? 'Bad response recorded'
+                      : 'Bad response'
+                  }
+                  aria-label="Bad response"
+                  aria-pressed={message.feedback === 'bad'}
+                  className={cn(
+                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                    message.feedback === 'bad'
+                      ? 'border border-border bg-muted text-foreground'
+                      : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
+                  )}
+                >
+                  <ThumbsDown className="size-4" aria-hidden="true" />
+                  {message.feedback === 'bad' ? (
+                    <span>Bad response recorded</span>
+                  ) : null}
+                </button>
+              </ActionTooltip>
+
+              {/* More (...) menu: Share question and answer + Export */}
+              <Popover open={moreOpen} onOpenChange={handleMoreOpenChange}>
+                <ActionTooltip
+                  label="More options"
+                  side="top"
+                  disabled={moreOpen}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      disabled={exportingFormat !== null}
+                      title="More options"
+                      aria-label="More options"
+                      aria-expanded={moreOpen}
+                      className={cn(
+                        'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                        moreOpen
+                          ? 'bg-muted/80 text-foreground'
+                          : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
+                      )}
+                    >
+                      {exportingFormat ? (
+                        <Loader2
+                          className="size-4 animate-spin text-gold-strong motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <MoreHorizontal className="size-4" aria-hidden="true" />
+                      )}
+                      {moreOpen ? <span>More options</span> : null}
+                    </button>
+                  </PopoverTrigger>
+                </ActionTooltip>
+                <PopoverContent
+                  align="start"
+                  sideOffset={6}
+                  collisionPadding={12}
+                  className="w-56 max-w-[calc(100vw-2rem)] rounded-xl border-border/80 bg-card p-1.5 shadow-md"
+                >
+                  {moreView === 'menu' ? (
+                    <div
+                      role="menu"
+                      aria-label="Response options"
+                      className="space-y-0.5"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleMoreOpenChange(false)
+                          onShareTurn()
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
+                      >
+                        <Share2
+                          className="size-3.5 shrink-0 text-gold-strong"
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1">
+                          Share question and answer
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => setMoreView('export')}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
+                      >
+                        <Download
+                          className="size-3.5 shrink-0 text-gold-strong"
+                          aria-hidden="true"
+                        />
+                        <span className="flex-1">Export</span>
+                        <ChevronRight
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      role="menu"
+                      aria-label="Export format"
+                      className="space-y-0.5"
+                    >
+                      <div className="flex items-center gap-1 border-b border-border/70 px-1.5 pb-1.5 mb-1">
+                        <button
+                          type="button"
+                          onClick={() => setMoreView('menu')}
+                          aria-label="Back to more options"
+                          className="flex min-h-[30px] min-w-[30px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <ArrowLeft className="size-3.5" aria-hidden="true" />
+                        </button>
+                        <span className="text-xs font-semibold text-foreground">
+                          Export format
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleMoreOpenChange(false)
+                          void runExport('docx')
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted/70 sm:min-h-8"
+                      >
+                        <FileText className="size-3.5 text-gold-strong" />
+                        Word (.docx)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleMoreOpenChange(false)
+                          void runExport('xlsx')
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted/70 sm:min-h-8"
+                      >
+                        <FileSpreadsheet className="size-3.5 text-gold-strong" />
+                        Excel (.xlsx)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleMoreOpenChange(false)
+                          void runExport('pdf')
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted/70 sm:min-h-8"
+                      >
+                        <FileText className="size-3.5 text-gold-strong" />
+                        PDF (.pdf)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleMoreOpenChange(false)
+                          void runExport('png')
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted/70 sm:min-h-8"
+                      >
+                        <FileImage className="size-3.5 text-gold-strong" />
+                        PNG Image (.png)
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleMoreOpenChange(false)
+                          void runExport('md')
+                        }}
+                        className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-muted/70 sm:min-h-8"
+                      >
+                        <FileCode2 className="size-3.5 text-gold-strong" />
+                        Markdown (.md)
+                      </button>
+                    </div>
+                  )}
+                </PopoverContent>
+              </Popover>
             </div>
 
             {followUps && followUps.length > 0 && onFollowUp ? (

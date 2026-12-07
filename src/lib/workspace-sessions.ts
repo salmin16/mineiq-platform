@@ -60,6 +60,7 @@ export interface ChatMessage {
   attachments?: ChatAttachmentMeta[]
   images?: GeneratedImage[]
   followUps?: string[]
+  feedback?: 'good' | 'bad'
 }
 
 export interface ConversationSession {

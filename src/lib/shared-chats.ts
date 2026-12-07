@@ -1,6 +1,6 @@
 import { loadAuthSession } from '@/lib/auth'
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase'
-import type { ConversationSession } from '@/lib/workspace-sessions'
+import type { ChatMessage, ConversationSession } from '@/lib/workspace-sessions'
 import {
   recordShareFootprint,
   sanitizeSharedText,
@@ -340,6 +340,73 @@ export function prepareSharedChatSnapshotSync(
     record,
     url: buildPublicShareUrl(token),
     reused: Boolean(existingRecord),
+  }
+}
+
+/**
+ * Creates a sanitized public share snapshot containing only a single question
+ * and answer turn (never auth tokens, emails, system prompts or full thread history).
+ */
+export function prepareSharedTurnSnapshotSync(params: {
+  question?: string | null
+  questionTimestamp?: number
+  assistantMessage: ChatMessage
+}): { record: SharedChatRecord; url: string } {
+  const localMap = loadLocalSharedMap()
+  const nowIso = new Date().toISOString()
+  const token = generateShareToken()
+
+  const cleanQuestion = params.question
+    ? sanitizeSharedText(params.question)
+    : ''
+  const cleanAnswer = sanitizeSharedText(params.assistantMessage.content)
+
+  const messages: SharedChatMessage[] = []
+  if (cleanQuestion) {
+    messages.push({
+      role: 'user',
+      content: cleanQuestion,
+      timestamp:
+        typeof params.questionTimestamp === 'number' &&
+        Number.isFinite(params.questionTimestamp)
+          ? params.questionTimestamp
+          : params.assistantMessage.timestamp,
+    })
+  }
+  if (cleanAnswer) {
+    messages.push({
+      role: 'assistant',
+      content: cleanAnswer,
+      timestamp:
+        typeof params.assistantMessage.timestamp === 'number' &&
+        Number.isFinite(params.assistantMessage.timestamp)
+          ? params.assistantMessage.timestamp
+          : Date.now(),
+    })
+  }
+
+  const derivedTitle = cleanQuestion
+    ? cleanQuestion.replace(/\s+/g, ' ').trim().slice(0, 80)
+    : 'MINEIQ question and answer'
+
+  const record: SharedChatRecord = {
+    token,
+    title: derivedTitle,
+    messages,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    revoked: false,
+    revokedAt: null,
+    storage: 'local',
+  }
+
+  localMap[token] = record
+  saveLocalSharedMap(localMap)
+  recordShareFootprint({ method: 'public-link', scope: 'latest' })
+
+  return {
+    record,
+    url: buildPublicShareUrl(token),
   }
 }
 

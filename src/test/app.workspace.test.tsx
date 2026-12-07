@@ -1153,9 +1153,66 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       name: 'Stop listening',
     })
     expect(stopListenBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Listening')).toBeInTheDocument()
     await user.click(stopListenBtn)
     expect(cancelMock).toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Listen' })).toBeInTheDocument()
+
+    // Test Copy directional label, Good/Bad response directional labels, and More (...) menu
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(writeText).toHaveBeenCalledWith(
+      '## Blast Guidance\n\nTarget **0.65 kg/m3** for granite.',
+    )
+    expect(screen.getByText('Copied')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Good response' }))
+    expect(screen.getByText('Good response recorded')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Bad response' }))
+    expect(screen.getByText('Bad response recorded')).toBeInTheDocument()
+
+    // Open More (...) popover -> Export formats
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    expect(screen.getByText('More options')).toBeInTheDocument()
+    await user.click(await screen.findByRole('menuitem', { name: /^Export$/i }))
+    expect(
+      await screen.findByRole('menuitem', { name: /Word \(\.docx\)/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /Excel \(\.xlsx\)/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /PDF \(\.pdf\)/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /PNG Image \(\.png\)/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /Markdown \(\.md\)/i }),
+    ).toBeInTheDocument()
+
+    // Go back and click Share question and answer -> opens Shareable public link modal for that Q&A turn
+    await user.click(
+      screen.getByRole('button', { name: 'Back to more options' }),
+    )
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: /Share question and answer/i,
+      }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Shareable public link' }),
+    ).toBeInTheDocument()
+    const turnShareUrl = (
+      screen.getByLabelText('Shareable public link URL') as HTMLInputElement
+    ).value
+    expect(turnShareUrl).toMatch(/\/share\/[A-Za-z0-9_-]{24,}$/)
 
     vi.unstubAllGlobals()
     delete (window as unknown as Record<string, unknown>).SpeechRecognition

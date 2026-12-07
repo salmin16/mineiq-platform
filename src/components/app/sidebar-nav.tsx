@@ -186,7 +186,7 @@ export function SidebarNav({
     if (renamingId === sessionId) {
       setRenamingId(null)
     }
-    if (activeShare?.session.id === sessionId) {
+    if (activeShare?.session?.id === sessionId) {
       setActiveShare(null)
     }
     deleteWorkspaceSession(sessionId)

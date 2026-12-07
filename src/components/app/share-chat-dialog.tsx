@@ -26,13 +26,14 @@ import {
   buildSocialShareLinks,
   copyPublicShareUrl,
   prepareSharedChatSnapshotSync,
+  prepareSharedTurnSnapshotSync,
   revokeSharedChatLink,
   sharePublicLinkViaNativeBrowser,
   syncSharedChatToSupabase,
   type SharedChatRecord,
   type SocialShareLink,
 } from '@/lib/shared-chats'
-import type { ConversationSession } from '@/lib/workspace-sessions'
+import type { ChatMessage, ConversationSession } from '@/lib/workspace-sessions'
 import {
   canUseNativeShare,
   recordShareFootprint,
@@ -98,7 +99,12 @@ function SocialBadgeIcon({ id }: { id: SocialShareLink['id'] }) {
 }
 
 export interface ActiveShareState {
-  session: ConversationSession
+  session?: ConversationSession
+  turnSource?: {
+    question?: string | null
+    questionTimestamp?: number
+    assistantMessage: ChatMessage
+  }
   record: SharedChatRecord
   url: string
 }
@@ -168,14 +174,13 @@ export function ShareChatDialog({
   }
 
   const handleRevoke = async () => {
-    if (!record || !session || revoking) return
+    if (!record || !shareState || revoking) return
     setRevoking(true)
     try {
-      await revokeSharedChatLink(record.token, session.id)
+      await revokeSharedChatLink(record.token, session?.id)
       setCopied(false)
       onShareStateChange({
-        session,
-        url,
+        ...shareState,
         record: {
           ...record,
           revoked: true,
@@ -189,18 +194,23 @@ export function ShareChatDialog({
   }
 
   const handleCreateNewLink = () => {
-    if (!session) return
-    const prepared = prepareSharedChatSnapshotSync(session, { forceNew: true })
+    if (!shareState) return
+    const prepared = session
+      ? prepareSharedChatSnapshotSync(session, { forceNew: true })
+      : shareState.turnSource
+        ? prepareSharedTurnSnapshotSync(shareState.turnSource)
+        : null
+    if (!prepared) return
     setCopied(false)
     onShareStateChange({
-      session,
+      ...shareState,
       record: prepared.record,
       url: prepared.url,
     })
     void syncSharedChatToSupabase(prepared.record).then((synced) => {
       if (synced.storage === 'supabase') {
         onShareStateChange({
-          session,
+          ...shareState,
           record: synced,
           url: prepared.url,
         })

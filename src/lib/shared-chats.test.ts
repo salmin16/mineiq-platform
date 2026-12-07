@@ -9,6 +9,7 @@ import {
   isSafeHttpUrl,
   isValidShareToken,
   prepareSharedChatSnapshotSync,
+  prepareSharedTurnSnapshotSync,
   revokeSharedChatLink,
 } from '@/lib/shared-chats'
 import {
@@ -123,5 +124,30 @@ describe('shared-chats public link store and security checks', () => {
         url: 'javascript:alert(1)',
       }),
     ).toEqual([])
+  })
+
+  it('creates a sanitized single question and answer turn share snapshot', async () => {
+    const prepared = prepareSharedTurnSnapshotSync({
+      question:
+        'Check CIL recovery with Bearer secret_turn_token_987654321098765',
+      questionTimestamp: 1_700_000_000_100,
+      assistantMessage: {
+        id: 'a-turn-1',
+        role: 'assistant',
+        content: 'Target grind P80 is 75 microns with 92% recovery.',
+        timestamp: 1_700_000_000_200,
+      },
+    })
+
+    expect(isValidShareToken(prepared.record.token)).toBe(true)
+    expect(prepared.record.messages).toHaveLength(2)
+    expect(prepared.record.messages[0].role).toBe('user')
+    expect(prepared.record.messages[0].content).not.toContain(
+      'secret_turn_token_987654321098765',
+    )
+    expect(prepared.record.messages[1].content).toContain('75 microns')
+
+    const resolved = await fetchSharedChatByToken(prepared.record.token)
+    expect(resolved.status).toBe('ready')
   })
 })
