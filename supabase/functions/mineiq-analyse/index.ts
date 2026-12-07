@@ -32,8 +32,6 @@ const HARD_QUOTA_PATTERN =
   /perday|daily|limit:\s*0|exceeded your current quota|free_tier_requests|billing|check your plan and billing/i;
 const MODEL_UNSUPPORTED_PATTERN =
   /not found|not supported for generatecontent|is not supported|deprecated|no longer available|unknown model/i;
-const THINKING_CONFIG_UNSUPPORTED_PATTERN =
-  /thinking[_ ]?config|thinking[_ ]?budget|unknown name "thinking/i;
 const OVERLOADED_PATTERN =
   /high demand|overload|unavailable|temporarily|try again|rate limit|resource_exhausted|too many requests/i;
 
@@ -491,10 +489,34 @@ interface GeminiFailoverFailure {
   message: string;
 }
 
+function buildModelRequestBody(
+  baseBody: Record<string, unknown>,
+  model: string,
+  isImageMode: boolean,
+): Record<string, unknown> {
+  if (isImageMode) {
+    return {
+      ...baseBody,
+      generationConfig: { responseModalities: ["IMAGE", "TEXT"] },
+    };
+  }
+  const thinkingConfig = /^gemini-3/i.test(model)
+    ? { thinkingLevel: "MINIMAL" }
+    : { thinkingBudget: 0 };
+  return {
+    ...baseBody,
+    generationConfig: {
+      maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
+      thinkingConfig,
+    },
+  };
+}
+
 async function generateWithFailover(params: {
   models: readonly string[];
   apiKey: string;
-  requestBody: Record<string, unknown>;
+  baseRequestBody: Record<string, unknown>;
+  isImageMode: boolean;
   attemptTimeoutMs: number;
 }): Promise<GeminiAttemptResult | GeminiFailoverFailure> {
   let sawOverloaded = false;
@@ -507,7 +529,11 @@ async function generateWithFailover(params: {
     const model = params.models[modelIdx];
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
     const hasNextModel = modelIdx < params.models.length - 1;
-    let bodyToSend = params.requestBody;
+    let bodyToSend = buildModelRequestBody(
+      params.baseRequestBody,
+      model,
+      params.isImageMode,
+    );
 
     for (let compatRetry = 0; compatRetry <= 1; compatRetry++) {
       try {
@@ -556,9 +582,10 @@ async function generateWithFailover(params: {
         if (
           res.status === 400 &&
           compatRetry === 0 &&
-          THINKING_CONFIG_UNSUPPORTED_PATTERN.test(upstreamMessage) &&
+          !MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage) &&
           bodyToSend.generationConfig &&
-          typeof bodyToSend.generationConfig === "object"
+          typeof bodyToSend.generationConfig === "object" &&
+          "thinkingConfig" in (bodyToSend.generationConfig as Record<string, unknown>)
         ) {
           const { thinkingConfig: _removed, ...restGenConfig } =
             bodyToSend.generationConfig as Record<string, unknown>;
@@ -696,21 +723,16 @@ serve(async (req) => {
     const contents = buildGeminiContents(body?.history, currentParts, effectivePrompt);
 
     const modelChain = isImageMode ? IMAGE_MODEL_CHAIN : TEXT_MODEL_CHAIN;
-    const requestBody: Record<string, unknown> = {
+    const baseRequestBody: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
-      generationConfig: isImageMode
-        ? { responseModalities: ["IMAGE", "TEXT"] }
-        : {
-            maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
-            thinkingConfig: { thinkingBudget: 0 },
-          },
     };
 
     const attempt = await generateWithFailover({
       models: modelChain,
       apiKey,
-      requestBody,
+      baseRequestBody,
+      isImageMode,
       attemptTimeoutMs: isImageMode
         ? IMAGE_ATTEMPT_TIMEOUT_MS
         : TEXT_ATTEMPT_TIMEOUT_MS,
