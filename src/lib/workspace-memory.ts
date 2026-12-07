@@ -231,14 +231,14 @@ export function buildAdaptiveUserMemory(params: {
   // Compact, sanitized summaries of recent conversations (excluding the current active session)
   const recentSessionSummaries = params.sessions
     .filter((s) => s.id !== params.activeSessionId && s.messages.length > 0)
-    .slice(0, 4)
+    .slice(0, 3)
     .map((session) => {
-      const cleanTitle = sanitizeSharedText(session.title).slice(0, 70)
+      const cleanTitle = sanitizeSharedText(session.title).slice(0, 56)
       const lastUser = [...session.messages]
         .reverse()
         .find((m) => m.role === 'user' && !m.error)
       const snippet = lastUser
-        ? sanitizeSharedText(lastUser.content).slice(0, 110)
+        ? sanitizeSharedText(lastUser.content).slice(0, 80)
         : ''
       return snippet && snippet.toLowerCase() !== cleanTitle.toLowerCase()
         ? `${cleanTitle} — ${snippet}`

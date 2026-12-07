@@ -8,40 +8,21 @@ const corsHeaders = {
 const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
 
-const MODEL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const MAX_ACTIVE_MODELS = 5;
-
-const PREFERRED_TEXT_MODELS = [
-  "gemini-2.5-flash",
+const TEXT_MODEL_CHAIN = [
   "gemini-2.5-flash-lite",
-  "gemini-3-flash-preview",
-  "gemini-2.5-pro",
+  "gemini-2.5-flash",
 ] as const;
 
-const FALLBACK_TEXT_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-3-flash-preview",
-  "gemini-2.5-pro",
-  "gemini-2.0-flash",
-] as const;
-
-const PREFERRED_IMAGE_MODELS = [
+const IMAGE_MODEL_CHAIN = [
   "gemini-3.1-flash-image-preview",
   "gemini-2.5-flash-image-preview",
   "gemini-2.5-flash-image",
-  "gemini-2.0-flash-preview-image-generation",
 ] as const;
 
-const EXCLUDED_TEXT_MODEL_PATTERN =
-  /(embedding|embed|imagen|veo|tts|robotics|aqa|audio|live|image-generation|flash-image|nano-banana|computer-use|deep-research)/i;
-
-const RETRY_DELAYS_MS = [700, 1500] as const;
-const DISCOVERY_TIMEOUT_MS = 6_000;
-const TEXT_ATTEMPT_TIMEOUT_MS = 10_000;
-const IMAGE_ATTEMPT_TIMEOUT_MS = 18_000;
-const TEXT_TOTAL_BUDGET_MS = 22_000;
-const IMAGE_TOTAL_BUDGET_MS = 35_000;
+const FAILOVER_DELAY_MS = 250;
+const TEXT_ATTEMPT_TIMEOUT_MS = 15_000;
+const IMAGE_ATTEMPT_TIMEOUT_MS = 25_000;
+const TEXT_MAX_OUTPUT_TOKENS = 2048;
 
 const API_KEY_ERROR_PATTERN =
   /api[_ ]?key[_ ]?(invalid|not valid|expired|missing)|invalid api key|permission denied|unauthenticated/i;
@@ -57,14 +38,6 @@ type ErrorCode =
   | "QUOTA_EXCEEDED"
   | "OVERLOADED"
   | "UPSTREAM_ERROR";
-
-interface DiscoveredModelCache {
-  expiresAt: number;
-  textModels: string[];
-  imageModels: string[];
-}
-
-let modelCache: DiscoveredModelCache | null = null;
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -104,12 +77,12 @@ interface GeneratedImage {
   data: string;
 }
 
-const MAX_HISTORY_TURNS = 24;
-const MAX_TURN_CHARS = 8000;
+const MAX_HISTORY_TURNS = 8;
+const MAX_TURN_CHARS = 4000;
 const MAX_ATTACHMENTS = 5;
-const MAX_EXTRACTED_CHARS = 35000;
-const MAX_MEMORY_ITEMS = 4;
-const MAX_MEMORY_ITEM_CHARS = 180;
+const MAX_EXTRACTED_CHARS = 24000;
+const MAX_MEMORY_ITEMS = 3;
+const MAX_MEMORY_ITEM_CHARS = 120;
 
 type ValidEnvironment =
   | "general"
@@ -501,158 +474,6 @@ function isApiKeyError(
   return false;
 }
 
-function rankTextModel(modelId: string): number {
-  const exactIdx = (PREFERRED_TEXT_MODELS as readonly string[]).indexOf(modelId);
-  if (exactIdx !== -1) return exactIdx;
-  if (/^gemini-3(?:\.\d+)?-flash/i.test(modelId)) return 10;
-  if (/^gemini-3(?:\.\d+)?-pro/i.test(modelId)) return 15;
-  if (/^gemini-2\.5-flash/i.test(modelId)) return 20;
-  if (/^gemini-2\.5-pro/i.test(modelId)) return 25;
-  if (/^gemini-2\.0-flash/i.test(modelId)) return 30;
-  if (/^gemini-/i.test(modelId) && !/-exp/i.test(modelId)) return 40;
-  return 50;
-}
-
-function rankImageModel(modelId: string): number {
-  const exactIdx = (PREFERRED_IMAGE_MODELS as readonly string[]).indexOf(modelId);
-  if (exactIdx !== -1) return exactIdx;
-  if (/flash-image/i.test(modelId)) return 10;
-  if (/image-generation/i.test(modelId)) return 20;
-  return 30;
-}
-
-interface DiscoveryResult {
-  ok: true;
-  models: string[];
-}
-
-interface DiscoveryKeyError {
-  ok: false;
-  status: number;
-  code: ErrorCode;
-  message: string;
-}
-
-async function discoverActiveModels(
-  apiKey: string,
-  isImageMode: boolean,
-): Promise<DiscoveryResult | DiscoveryKeyError> {
-  const now = Date.now();
-  if (modelCache && modelCache.expiresAt > now) {
-    const cached = isImageMode ? modelCache.imageModels : modelCache.textModels;
-    if (cached.length > 0) {
-      return { ok: true, models: cached.slice(0, MAX_ACTIVE_MODELS) };
-    }
-  }
-
-  try {
-    const res = await fetch(`${GEMINI_API_BASE}?pageSize=100`, {
-      method: "GET",
-      headers: {
-        "x-goog-api-key": apiKey,
-      },
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-
-    const rawText = await res.text();
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
-    } catch {
-      parsed = {};
-    }
-
-    if (!res.ok) {
-      const msg = extractGeminiErrorMessage(parsed, res.status);
-      console.error(
-        `[mineiq-analyse] model-discovery status=${res.status} reason=${scrubLogText(msg)}`,
-      );
-      if (isApiKeyError(res.status, msg, parsed)) {
-        return {
-          ok: false,
-          status: 401,
-          code: "API_KEY_INVALID",
-          message:
-            "The server Gemini API key is invalid or unauthorized. Update GEMINI_API_KEY in Supabase Edge Function secrets.",
-        };
-      }
-      // Fall back safely to ordered default candidates if discovery endpoint itself had a transient blip
-      return {
-        ok: true,
-        models: [...(isImageMode ? PREFERRED_IMAGE_MODELS : FALLBACK_TEXT_MODELS)].slice(
-          0,
-          MAX_ACTIVE_MODELS,
-        ),
-      };
-    }
-
-    const rawModels = Array.isArray(parsed.models) ? parsed.models : [];
-    const textSet = new Set<string>();
-    const imageSet = new Set<string>();
-
-    for (const entry of rawModels) {
-      if (!entry || typeof entry !== "object") continue;
-      const item = entry as Record<string, unknown>;
-      const rawName = typeof item.name === "string" ? item.name.trim() : "";
-      const methods = Array.isArray(item.supportedGenerationMethods)
-        ? item.supportedGenerationMethods
-        : [];
-      if (!rawName || !methods.includes("generateContent")) continue;
-
-      const modelId = rawName.replace(/^models\//i, "");
-      if (!/^gemini-/i.test(modelId)) continue;
-
-      if (/image/i.test(modelId) && !/imagen/i.test(modelId)) {
-        imageSet.add(modelId);
-        continue;
-      }
-
-      if (!EXCLUDED_TEXT_MODEL_PATTERN.test(modelId)) {
-        textSet.add(modelId);
-      }
-    }
-
-    const textModels = [...textSet]
-      .sort((a, b) => rankTextModel(a) - rankTextModel(b) || b.localeCompare(a))
-      .slice(0, MAX_ACTIVE_MODELS);
-    const imageModels = [...imageSet]
-      .sort((a, b) => rankImageModel(a) - rankImageModel(b) || b.localeCompare(a))
-      .slice(0, MAX_ACTIVE_MODELS);
-
-    const finalText =
-      textModels.length > 0
-        ? textModels
-        : [...FALLBACK_TEXT_MODELS].slice(0, MAX_ACTIVE_MODELS);
-    const finalImage =
-      imageModels.length > 0
-        ? imageModels
-        : [...PREFERRED_IMAGE_MODELS].slice(0, MAX_ACTIVE_MODELS);
-
-    modelCache = {
-      expiresAt: now + MODEL_CACHE_TTL_MS,
-      textModels: finalText,
-      imageModels: finalImage,
-    };
-
-    return {
-      ok: true,
-      models: isImageMode ? finalImage : finalText,
-    };
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : "Discovery timeout";
-    console.error(
-      `[mineiq-analyse] model-discovery error=${scrubLogText(errMsg)}`,
-    );
-    return {
-      ok: true,
-      models: [...(isImageMode ? PREFERRED_IMAGE_MODELS : FALLBACK_TEXT_MODELS)].slice(
-        0,
-        MAX_ACTIVE_MODELS,
-      ),
-    };
-  }
-}
-
 interface GeminiAttemptResult {
   ok: true;
   model: string;
@@ -671,127 +492,107 @@ async function generateWithFailover(params: {
   apiKey: string;
   requestBody: Record<string, unknown>;
   attemptTimeoutMs: number;
-  totalBudgetMs: number;
 }): Promise<GeminiAttemptResult | GeminiFailoverFailure> {
-  const startedAt = Date.now();
   let sawOverloaded = false;
   let sawQuotaExceeded = false;
   let lastStatus = 502;
   let lastMessage =
     "Could not complete the intelligence request across available models. Please try again.";
 
-  const activeModels = params.models.slice(0, MAX_ACTIVE_MODELS);
-
-  for (let modelIdx = 0; modelIdx < activeModels.length; modelIdx++) {
-    const model = activeModels[modelIdx];
+  for (let modelIdx = 0; modelIdx < params.models.length; modelIdx++) {
+    const model = params.models[modelIdx];
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
+    const hasNextModel = modelIdx < params.models.length - 1;
 
-    for (let attemptIdx = 0; attemptIdx <= 1; attemptIdx++) {
-      if (Date.now() - startedAt >= params.totalBudgetMs) {
-        break;
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": params.apiKey,
+        },
+        body: JSON.stringify(params.requestBody),
+        signal: AbortSignal.timeout(params.attemptTimeoutMs),
+      });
+
+      const rawText = await res.text();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+      } catch {
+        parsed = {};
       }
 
-      try {
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": params.apiKey,
-          },
-          body: JSON.stringify(params.requestBody),
-          signal: AbortSignal.timeout(params.attemptTimeoutMs),
-        });
+      if (res.ok) {
+        return { ok: true, model, data: parsed };
+      }
 
-        const rawText = await res.text();
-        let parsed: Record<string, unknown> = {};
-        try {
-          parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
-        } catch {
-          parsed = {};
-        }
+      const upstreamMessage = extractGeminiErrorMessage(parsed, res.status);
+      console.error(
+        `[mineiq-analyse] model=${model} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
+      );
 
-        if (res.ok) {
-          return { ok: true, model, data: parsed };
-        }
+      lastStatus = res.status;
+      lastMessage = upstreamMessage;
 
-        const upstreamMessage = extractGeminiErrorMessage(parsed, res.status);
-        console.error(
-          `[mineiq-analyse] model=${model} attempt=${attemptIdx + 1} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
-        );
-
-        lastStatus = res.status;
-        lastMessage = upstreamMessage;
-
-        // 1. Invalid or unauthorized API key: stop immediately with clear error code
-        if (isApiKeyError(res.status, upstreamMessage, parsed)) {
-          return {
-            ok: false,
-            status: 401,
-            code: "API_KEY_INVALID",
-            message:
-              "The server Gemini API key is invalid or unauthorized. Please update GEMINI_API_KEY in Supabase Edge Function secrets.",
-          };
-        }
-
-        // 2. Skip 404 or 400 model-unsupported errors cleanly to the next available model
-        if (
-          res.status === 404 ||
-          (res.status === 400 && MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage))
-        ) {
-          break;
-        }
-
-        // 3. Hard daily/billing quota exhaustion on this model: skip immediately to next model
-        if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
-          sawQuotaExceeded = true;
-          break;
-        }
-
-        // 4. Transient 429 rate-limit or 503/5xx high-demand errors: real backoff (700ms, then 1500ms)
-        if (
-          res.status === 429 ||
-          res.status === 503 ||
-          res.status === 500 ||
-          res.status === 502 ||
-          res.status === 504 ||
-          OVERLOADED_PATTERN.test(upstreamMessage)
-        ) {
-          sawOverloaded = true;
-          const remaining = params.totalBudgetMs - (Date.now() - startedAt);
-          if (attemptIdx === 0 && remaining > RETRY_DELAYS_MS[0] + 1500) {
-            await sleep(RETRY_DELAYS_MS[0]);
-            continue;
-          }
-          if (
-            modelIdx < activeModels.length - 1 &&
-            remaining > RETRY_DELAYS_MS[1] + 1500
-          ) {
-            await sleep(RETRY_DELAYS_MS[1]);
-          }
-          break;
-        }
-
-        // 5. Other non-retryable 400 bad-request payload errors
+      // 1. Invalid or unauthorized API key: stop immediately with clear error code
+      if (isApiKeyError(res.status, upstreamMessage, parsed)) {
         return {
           ok: false,
-          status: res.status,
-          code: "UPSTREAM_ERROR",
+          status: 401,
+          code: "API_KEY_INVALID",
           message:
-            "The intelligence request could not be processed. Please refine your prompt or attached files and try again.",
+            "The server Gemini API key is invalid or unauthorized. Please update GEMINI_API_KEY in Supabase Edge Function secrets.",
         };
-      } catch (err) {
+      }
+
+      // 2. Skip 404 or 400 model-unsupported errors immediately to next model
+      if (
+        res.status === 404 ||
+        (res.status === 400 && MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage))
+      ) {
+        continue;
+      }
+
+      // 3. Hard daily/billing quota exhaustion on this model: fail over immediately
+      if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
+        sawQuotaExceeded = true;
+        continue;
+      }
+
+      // 4. Transient 429 rate-limit or 503/5xx high-demand: lightweight 250ms failover delay
+      if (
+        res.status === 429 ||
+        res.status === 503 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 504 ||
+        OVERLOADED_PATTERN.test(upstreamMessage)
+      ) {
         sawOverloaded = true;
-        const errMsg =
-          err instanceof Error ? err.message : "Upstream network or timeout error.";
-        console.error(
-          `[mineiq-analyse] model=${model} attempt=${attemptIdx + 1} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
-        );
-        const remaining = params.totalBudgetMs - (Date.now() - startedAt);
-        if (attemptIdx === 0 && remaining > RETRY_DELAYS_MS[0] + 1500) {
-          await sleep(RETRY_DELAYS_MS[0]);
-          continue;
+        if (hasNextModel) {
+          await sleep(FAILOVER_DELAY_MS);
         }
-        break;
+        continue;
+      }
+
+      // 5. Other non-retryable 400 bad-request payload errors
+      return {
+        ok: false,
+        status: res.status,
+        code: "UPSTREAM_ERROR",
+        message:
+          "The intelligence request could not be processed. Please refine your prompt or attached files and try again.",
+      };
+    } catch (err) {
+      sawOverloaded = true;
+      const errMsg =
+        err instanceof Error ? err.message : "Upstream network or timeout error.";
+      console.error(
+        `[mineiq-analyse] model=${model} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
+      );
+      if (hasNextModel) {
+        await sleep(FAILOVER_DELAY_MS);
       }
     }
   }
@@ -868,36 +669,25 @@ serve(async (req) => {
     const currentParts = buildCurrentUserParts(effectivePrompt, body?.attachments);
     const contents = buildGeminiContents(body?.history, currentParts, effectivePrompt);
 
-    const discovery = await discoverActiveModels(apiKey, isImageMode);
-    if (!discovery.ok) {
-      return new Response(
-        JSON.stringify({ code: discovery.code, error: discovery.message }),
-        {
-          status: discovery.status,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
-      );
-    }
-
+    const modelChain = isImageMode ? IMAGE_MODEL_CHAIN : TEXT_MODEL_CHAIN;
     const requestBody: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
+      generationConfig: isImageMode
+        ? { responseModalities: ["IMAGE", "TEXT"] }
+        : {
+            maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
+            thinkingConfig: { thinkingBudget: 0 },
+          },
     };
 
-    if (isImageMode) {
-      requestBody.generationConfig = {
-        responseModalities: ["IMAGE", "TEXT"],
-      };
-    }
-
     const attempt = await generateWithFailover({
-      models: discovery.models,
+      models: modelChain,
       apiKey,
       requestBody,
       attemptTimeoutMs: isImageMode
         ? IMAGE_ATTEMPT_TIMEOUT_MS
         : TEXT_ATTEMPT_TIMEOUT_MS,
-      totalBudgetMs: isImageMode ? IMAGE_TOTAL_BUDGET_MS : TEXT_TOTAL_BUDGET_MS,
     });
 
     if (!attempt.ok) {

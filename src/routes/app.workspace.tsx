@@ -173,7 +173,9 @@ const IMAGE_THINKING_STAGES = [
   'Finishing…',
 ] as const
 
-const CLIENT_RETRY_DELAYS_MS = [1500, 3000] as const
+const CLIENT_RETRY_DELAYS_MS = [500] as const
+const MAX_OUTGOING_HISTORY_TURNS = 8
+const MAX_OUTGOING_TURN_CHARS = 4000
 
 function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
@@ -478,7 +480,7 @@ export function WorkspacePage() {
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
-      const timeoutMs = shouldGenerateImage ? 65000 : 50000
+      const timeoutMs = shouldGenerateImage ? 75000 : 60000
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
 
       const now = Date.now()
@@ -626,10 +628,17 @@ export function WorkspacePage() {
       })
 
       try {
+        const trimmedHistory = priorHistory
+          .slice(-MAX_OUTGOING_HISTORY_TURNS)
+          .map((turn) => ({
+            role: turn.role,
+            content: turn.content.slice(0, MAX_OUTGOING_TURN_CHARS),
+          }))
+
         const requestPayload = JSON.stringify({
           prompt: text,
           mode: requestMode,
-          history: priorHistory.length > 0 ? priorHistory : undefined,
+          history: trimmedHistory.length > 0 ? trimmedHistory : undefined,
           attachments:
             turnAttachments.length > 0
               ? turnAttachments.map(toAttachmentPayload)
