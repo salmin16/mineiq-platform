@@ -9,10 +9,12 @@ const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
 
 const TEXT_MODEL_CHAIN = [
-  "gemini-3.5-flash-lite",
-  "gemini-3-flash-preview",
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3-flash-preview",
+  "gemini-flash-lite-latest",
+  "gemini-flash-latest",
   "gemini-2.5-pro",
 ] as const;
 
@@ -28,7 +30,7 @@ const NEUTRAL_BUSY_MESSAGE =
   "MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.";
 
 const EXCLUDED_FALLBACK_MODEL_PATTERN =
-  /(embedding|embed|imagen|veo|tts|robotics|aqa|audio|live|image|nano-banana|computer-use|deep-research)/i;
+  /(embedding|embed|imagen|veo|tts|robotics|aqa|audio|live|image|nano-banana|computer-use|deep-research|^gemini-1\.|^gemini-2\.0)/i;
 
 const API_KEY_ERROR_PATTERN =
   /api[_ ]?key[_ ]?(invalid|not valid|expired|missing)|invalid api key|permission denied|unauthenticated/i;
@@ -57,6 +59,23 @@ let discoveredFallbackCache: {
   expiresAt: number;
   models: string[];
 } | null = null;
+
+let lastHealthyModelCache: {
+  expiresAt: number;
+  model: string;
+} | null = null;
+
+const unsupportedModelCache = new Map<string, number>();
+
+function isModelCachedUnsupported(model: string, now: number): boolean {
+  const expiresAt = unsupportedModelCache.get(model);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= now) {
+    unsupportedModelCache.delete(model);
+    return false;
+  }
+  return true;
+}
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -647,9 +666,11 @@ async function discoverAdditionalActiveModels(
 
     discoveredFallbackCache = {
       expiresAt: now + MODEL_CACHE_TTL_MS,
-      models: found.slice(0, 8),
+      models: found.slice(0, 10),
     };
-    return discoveredFallbackCache.models.filter((m) => !alreadyTried.has(m));
+    return discoveredFallbackCache.models.filter(
+      (m) => !alreadyTried.has(m) && !isModelCachedUnsupported(m, now),
+    );
   } catch {
     return [];
   }
@@ -688,26 +709,62 @@ async function generateWithFailover(params: {
   let sawQuotaExceeded = false;
   let backoffStep = 0;
 
-  const queue: string[] = [...params.models];
-  const tried = new Set<string>();
+  const initialQueue: string[] = [];
+  if (
+    lastHealthyModelCache &&
+    lastHealthyModelCache.expiresAt > startedAt &&
+    !isModelCachedUnsupported(lastHealthyModelCache.model, startedAt)
+  ) {
+    initialQueue.push(lastHealthyModelCache.model);
+  }
+  for (const model of params.models) {
+    if (
+      !initialQueue.includes(model) &&
+      !isModelCachedUnsupported(model, startedAt)
+    ) {
+      initialQueue.push(model);
+    }
+  }
+  // Always keep at least the first configured model if cache cleared everything
+  if (initialQueue.length === 0 && params.models.length > 0) {
+    initialQueue.push(params.models[0]);
+  }
+
+  const queue: string[] = [...initialQueue];
+  const triedFirstPass = new Set<string>();
+  const retriedSecondPass = new Set<string>();
+  const transientCandidates: string[] = [];
   let expandedWithDiscovery = false;
+  let startedSecondPass = false;
 
   while (queue.length > 0) {
-    if (Date.now() - startedAt >= TOTAL_FAILOVER_BUDGET_MS) {
+    const elapsed = Date.now() - startedAt;
+    if (elapsed >= TOTAL_FAILOVER_BUDGET_MS) {
       break;
     }
 
     const model = queue.shift()!;
-    if (tried.has(model)) continue;
-    tried.add(model);
+    if (!startedSecondPass) {
+      if (triedFirstPass.has(model)) continue;
+      triedFirstPass.add(model);
+    } else {
+      if (retriedSecondPass.has(model)) continue;
+      retriedSecondPass.add(model);
+    }
 
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
     let bodyToSend = buildModelRequestBody(params.baseRequestBody, model);
 
     for (let attempt = 0; attempt <= 1; attempt++) {
-      if (Date.now() - startedAt >= TOTAL_FAILOVER_BUDGET_MS) {
+      const remainingBeforeCall = TOTAL_FAILOVER_BUDGET_MS - (Date.now() - startedAt);
+      if (remainingBeforeCall < 2500) {
         break;
       }
+
+      const callTimeoutMs = Math.min(
+        params.attemptTimeoutMs,
+        Math.max(4000, remainingBeforeCall - 500),
+      );
 
       try {
         const res = await fetch(endpoint, {
@@ -717,7 +774,7 @@ async function generateWithFailover(params: {
             "x-goog-api-key": params.apiKey,
           },
           body: JSON.stringify(bodyToSend),
-          signal: AbortSignal.timeout(params.attemptTimeoutMs),
+          signal: AbortSignal.timeout(callTimeoutMs),
         });
 
         const rawText = await res.text();
@@ -729,6 +786,10 @@ async function generateWithFailover(params: {
         }
 
         if (res.ok) {
+          lastHealthyModelCache = {
+            expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+            model,
+          };
           return { ok: true, model, data: parsed };
         }
 
@@ -766,11 +827,15 @@ async function generateWithFailover(params: {
           continue;
         }
 
-        // 3. Skip 404 or 400 model-unsupported errors immediately to next model
+        // 3. Skip 404 or 400 model-unsupported errors immediately and cache as unsupported
         if (
           res.status === 404 ||
           (res.status === 400 && MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage))
         ) {
+          unsupportedModelCache.set(model, Date.now() + MODEL_CACHE_TTL_MS);
+          if (lastHealthyModelCache?.model === model) {
+            lastHealthyModelCache = null;
+          }
           break;
         }
 
@@ -790,11 +855,14 @@ async function generateWithFailover(params: {
           OVERLOADED_PATTERN.test(upstreamMessage)
         ) {
           sawOverloaded = true;
+          if (!transientCandidates.includes(model)) {
+            transientCandidates.push(model);
+          }
           const delayMs =
             BACKOFF_DELAYS_MS[Math.min(backoffStep, BACKOFF_DELAYS_MS.length - 1)];
           backoffStep += 1;
           const remaining = TOTAL_FAILOVER_BUDGET_MS - (Date.now() - startedAt);
-          if (remaining > delayMs + 2000) {
+          if (remaining > delayMs + 2500) {
             await sleep(delayMs);
           }
           break;
@@ -810,6 +878,9 @@ async function generateWithFailover(params: {
         };
       } catch (err) {
         sawOverloaded = true;
+        if (!transientCandidates.includes(model)) {
+          transientCandidates.push(model);
+        }
         const errMsg =
           err instanceof Error ? err.message : "Upstream network or timeout error.";
         console.error(
@@ -819,7 +890,7 @@ async function generateWithFailover(params: {
           BACKOFF_DELAYS_MS[Math.min(backoffStep, BACKOFF_DELAYS_MS.length - 1)];
         backoffStep += 1;
         const remaining = TOTAL_FAILOVER_BUDGET_MS - (Date.now() - startedAt);
-        if (remaining > delayMs + 2000) {
+        if (remaining > delayMs + 2500) {
           await sleep(delayMs);
         }
         break;
@@ -833,10 +904,25 @@ async function generateWithFailover(params: {
       Date.now() - startedAt < TOTAL_FAILOVER_BUDGET_MS - 6000
     ) {
       expandedWithDiscovery = true;
-      const extras = await discoverAdditionalActiveModels(params.apiKey, tried);
+      const extras = await discoverAdditionalActiveModels(
+        params.apiKey,
+        triedFirstPass,
+      );
       if (extras.length > 0) {
-        queue.push(...extras.slice(0, 3));
+        queue.push(...extras.slice(0, 6));
       }
+    }
+
+    // If all distinct models experienced transient 503/429 and budget remains, retry top 2 once more
+    if (
+      queue.length === 0 &&
+      !startedSecondPass &&
+      transientCandidates.length > 0 &&
+      Date.now() - startedAt < TOTAL_FAILOVER_BUDGET_MS - 8000
+    ) {
+      startedSecondPass = true;
+      await sleep(1200);
+      queue.push(...transientCandidates.slice(0, 2));
     }
   }
 
