@@ -1575,4 +1575,62 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     )
     expect(screen.getByText('Worked Blast Calculation')).toBeInTheDocument()
   })
+
+  it('silently auto-retries transient 503 OVERLOADED responses and surfaces actionable diagnostics for QUOTA_EXCEEDED without retrying', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    let callCount = 0
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () => {
+        callCount += 1
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({
+              code: 'OVERLOADED',
+              error: 'High demand across models',
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (callCount === 2) {
+          return new Response(
+            JSON.stringify({
+              reply: '## Recovered Synthesis\n\nSilent retry succeeded cleanly.',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            code: 'QUOTA_EXCEEDED',
+            error: 'Daily quota reached',
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
+        )
+      },
+    )
+
+    renderApp('/app/workspace')
+
+    const input = await screen.findByPlaceholderText('Ask MINEIQ')
+    await user.type(input, 'Check ventilation velocity')
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
+
+    // First call returned 503 OVERLOADED -> client silently retries after 1500ms and succeeds
+    expect(
+      await screen.findByText('Recovered Synthesis', {}, { timeout: 6000 }),
+    ).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // Second turn receives hard QUOTA_EXCEEDED -> does NOT retry and surfaces clear quota guidance
+    const followInput = screen.getByPlaceholderText('Ask MINEIQ')
+    await user.type(followInput, 'Check pump head')
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/daily request quota or billing limit/i)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
 })

@@ -8,26 +8,63 @@ const corsHeaders = {
 const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
 
-const TEXT_MODEL_CHAIN = [
+const MODEL_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_ACTIVE_MODELS = 5;
+
+const PREFERRED_TEXT_MODELS = [
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
+  "gemini-3-flash-preview",
+  "gemini-2.5-pro",
+] as const;
+
+const FALLBACK_TEXT_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-3-flash-preview",
+  "gemini-2.5-pro",
   "gemini-2.0-flash",
 ] as const;
 
-const IMAGE_MODEL_CHAIN = [
+const PREFERRED_IMAGE_MODELS = [
   "gemini-3.1-flash-image-preview",
   "gemini-2.5-flash-image-preview",
+  "gemini-2.5-flash-image",
   "gemini-2.0-flash-preview-image-generation",
 ] as const;
 
-const MAX_ATTEMPTS_PER_MODEL = 2;
-const BASE_RETRY_DELAY_MS = 550;
-const TEXT_ATTEMPT_TIMEOUT_MS = 12_000;
-const IMAGE_ATTEMPT_TIMEOUT_MS = 20_000;
+const EXCLUDED_TEXT_MODEL_PATTERN =
+  /(embedding|embed|imagen|veo|tts|robotics|aqa|audio|live|image-generation|flash-image|nano-banana|computer-use|deep-research)/i;
 
-const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
-const TRANSIENT_ERROR_PATTERN =
-  /high demand|overload|unavailable|rate limit|resource_exhausted|quota|try again|temporarily/i;
+const RETRY_DELAYS_MS = [700, 1500] as const;
+const DISCOVERY_TIMEOUT_MS = 6_000;
+const TEXT_ATTEMPT_TIMEOUT_MS = 10_000;
+const IMAGE_ATTEMPT_TIMEOUT_MS = 18_000;
+const TEXT_TOTAL_BUDGET_MS = 22_000;
+const IMAGE_TOTAL_BUDGET_MS = 35_000;
+
+const API_KEY_ERROR_PATTERN =
+  /api[_ ]?key[_ ]?(invalid|not valid|expired|missing)|invalid api key|permission denied|unauthenticated/i;
+const HARD_QUOTA_PATTERN =
+  /perday|daily|limit:\s*0|exceeded your current quota|free_tier_requests|billing|check your plan and billing/i;
+const MODEL_UNSUPPORTED_PATTERN =
+  /not found|not supported for generatecontent|is not supported|deprecated|no longer available|unknown model/i;
+const OVERLOADED_PATTERN =
+  /high demand|overload|unavailable|temporarily|try again|rate limit|resource_exhausted|too many requests/i;
+
+type ErrorCode =
+  | "API_KEY_INVALID"
+  | "QUOTA_EXCEEDED"
+  | "OVERLOADED"
+  | "UPSTREAM_ERROR";
+
+interface DiscoveredModelCache {
+  expiresAt: number;
+  textModels: string[];
+  imageModels: string[];
+}
+
+let modelCache: DiscoveredModelCache | null = null;
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -417,9 +454,203 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isRetryableStatus(status: number, message: string): boolean {
-  if (RETRYABLE_HTTP_STATUSES.has(status)) return true;
-  return TRANSIENT_ERROR_PATTERN.test(message);
+function scrubLogText(input: string): string {
+  return input
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, "[redacted-key]")
+    .replace(/key=[^&\s]+/gi, "key=[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}
+
+function extractGeminiErrorMessage(
+  parsed: Record<string, unknown>,
+  status: number,
+): string {
+  const errObj =
+    parsed.error && typeof parsed.error === "object"
+      ? (parsed.error as Record<string, unknown>)
+      : null;
+  if (typeof errObj?.message === "string" && errObj.message.trim()) {
+    return errObj.message.trim();
+  }
+  return `Upstream model request failed with HTTP ${status}.`;
+}
+
+function isApiKeyError(
+  status: number,
+  message: string,
+  parsed?: Record<string, unknown>,
+): boolean {
+  if (status === 401 || status === 403) return true;
+  if (API_KEY_ERROR_PATTERN.test(message)) return true;
+  const errObj =
+    parsed?.error && typeof parsed.error === "object"
+      ? (parsed.error as Record<string, unknown>)
+      : null;
+  const details = Array.isArray(errObj?.details) ? errObj.details : [];
+  for (const detail of details) {
+    if (
+      detail &&
+      typeof detail === "object" &&
+      (detail as Record<string, unknown>).reason === "API_KEY_INVALID"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rankTextModel(modelId: string): number {
+  const exactIdx = (PREFERRED_TEXT_MODELS as readonly string[]).indexOf(modelId);
+  if (exactIdx !== -1) return exactIdx;
+  if (/^gemini-3(?:\.\d+)?-flash/i.test(modelId)) return 10;
+  if (/^gemini-3(?:\.\d+)?-pro/i.test(modelId)) return 15;
+  if (/^gemini-2\.5-flash/i.test(modelId)) return 20;
+  if (/^gemini-2\.5-pro/i.test(modelId)) return 25;
+  if (/^gemini-2\.0-flash/i.test(modelId)) return 30;
+  if (/^gemini-/i.test(modelId) && !/-exp/i.test(modelId)) return 40;
+  return 50;
+}
+
+function rankImageModel(modelId: string): number {
+  const exactIdx = (PREFERRED_IMAGE_MODELS as readonly string[]).indexOf(modelId);
+  if (exactIdx !== -1) return exactIdx;
+  if (/flash-image/i.test(modelId)) return 10;
+  if (/image-generation/i.test(modelId)) return 20;
+  return 30;
+}
+
+interface DiscoveryResult {
+  ok: true;
+  models: string[];
+}
+
+interface DiscoveryKeyError {
+  ok: false;
+  status: number;
+  code: ErrorCode;
+  message: string;
+}
+
+async function discoverActiveModels(
+  apiKey: string,
+  isImageMode: boolean,
+): Promise<DiscoveryResult | DiscoveryKeyError> {
+  const now = Date.now();
+  if (modelCache && modelCache.expiresAt > now) {
+    const cached = isImageMode ? modelCache.imageModels : modelCache.textModels;
+    if (cached.length > 0) {
+      return { ok: true, models: cached.slice(0, MAX_ACTIVE_MODELS) };
+    }
+  }
+
+  try {
+    const res = await fetch(`${GEMINI_API_BASE}?pageSize=100`, {
+      method: "GET",
+      headers: {
+        "x-goog-api-key": apiKey,
+      },
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+    });
+
+    const rawText = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+
+    if (!res.ok) {
+      const msg = extractGeminiErrorMessage(parsed, res.status);
+      console.error(
+        `[mineiq-analyse] model-discovery status=${res.status} reason=${scrubLogText(msg)}`,
+      );
+      if (isApiKeyError(res.status, msg, parsed)) {
+        return {
+          ok: false,
+          status: 401,
+          code: "API_KEY_INVALID",
+          message:
+            "The server Gemini API key is invalid or unauthorized. Update GEMINI_API_KEY in Supabase Edge Function secrets.",
+        };
+      }
+      // Fall back safely to ordered default candidates if discovery endpoint itself had a transient blip
+      return {
+        ok: true,
+        models: [...(isImageMode ? PREFERRED_IMAGE_MODELS : FALLBACK_TEXT_MODELS)].slice(
+          0,
+          MAX_ACTIVE_MODELS,
+        ),
+      };
+    }
+
+    const rawModels = Array.isArray(parsed.models) ? parsed.models : [];
+    const textSet = new Set<string>();
+    const imageSet = new Set<string>();
+
+    for (const entry of rawModels) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const rawName = typeof item.name === "string" ? item.name.trim() : "";
+      const methods = Array.isArray(item.supportedGenerationMethods)
+        ? item.supportedGenerationMethods
+        : [];
+      if (!rawName || !methods.includes("generateContent")) continue;
+
+      const modelId = rawName.replace(/^models\//i, "");
+      if (!/^gemini-/i.test(modelId)) continue;
+
+      if (/image/i.test(modelId) && !/imagen/i.test(modelId)) {
+        imageSet.add(modelId);
+        continue;
+      }
+
+      if (!EXCLUDED_TEXT_MODEL_PATTERN.test(modelId)) {
+        textSet.add(modelId);
+      }
+    }
+
+    const textModels = [...textSet]
+      .sort((a, b) => rankTextModel(a) - rankTextModel(b) || b.localeCompare(a))
+      .slice(0, MAX_ACTIVE_MODELS);
+    const imageModels = [...imageSet]
+      .sort((a, b) => rankImageModel(a) - rankImageModel(b) || b.localeCompare(a))
+      .slice(0, MAX_ACTIVE_MODELS);
+
+    const finalText =
+      textModels.length > 0
+        ? textModels
+        : [...FALLBACK_TEXT_MODELS].slice(0, MAX_ACTIVE_MODELS);
+    const finalImage =
+      imageModels.length > 0
+        ? imageModels
+        : [...PREFERRED_IMAGE_MODELS].slice(0, MAX_ACTIVE_MODELS);
+
+    modelCache = {
+      expiresAt: now + MODEL_CACHE_TTL_MS,
+      textModels: finalText,
+      imageModels: finalImage,
+    };
+
+    return {
+      ok: true,
+      models: isImageMode ? finalImage : finalText,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : "Discovery timeout";
+    console.error(
+      `[mineiq-analyse] model-discovery error=${scrubLogText(errMsg)}`,
+    );
+    return {
+      ok: true,
+      models: [...(isImageMode ? PREFERRED_IMAGE_MODELS : FALLBACK_TEXT_MODELS)].slice(
+        0,
+        MAX_ACTIVE_MODELS,
+      ),
+    };
+  }
 }
 
 interface GeminiAttemptResult {
@@ -431,8 +662,8 @@ interface GeminiAttemptResult {
 interface GeminiFailoverFailure {
   ok: false;
   status: number;
+  code: ErrorCode;
   message: string;
-  wasTransient: boolean;
 }
 
 async function generateWithFailover(params: {
@@ -440,16 +671,26 @@ async function generateWithFailover(params: {
   apiKey: string;
   requestBody: Record<string, unknown>;
   attemptTimeoutMs: number;
+  totalBudgetMs: number;
 }): Promise<GeminiAttemptResult | GeminiFailoverFailure> {
-  let lastStatus = 503;
+  const startedAt = Date.now();
+  let sawOverloaded = false;
+  let sawQuotaExceeded = false;
+  let lastStatus = 502;
   let lastMessage =
-    "The intelligence engine is temporarily busy across available models. Please try again shortly.";
-  let sawTransient = false;
+    "Could not complete the intelligence request across available models. Please try again.";
 
-  for (const model of params.models) {
+  const activeModels = params.models.slice(0, MAX_ACTIVE_MODELS);
+
+  for (let modelIdx = 0; modelIdx < activeModels.length; modelIdx++) {
+    const model = activeModels[modelIdx];
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
 
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+    for (let attemptIdx = 0; attemptIdx <= 1; attemptIdx++) {
+      if (Date.now() - startedAt >= params.totalBudgetMs) {
+        break;
+      }
+
       try {
         const res = await fetch(endpoint, {
           method: "POST",
@@ -473,73 +714,115 @@ async function generateWithFailover(params: {
           return { ok: true, model, data: parsed };
         }
 
-        const errObj =
-          parsed.error && typeof parsed.error === "object"
-            ? (parsed.error as Record<string, unknown>)
-            : null;
-        const upstreamMessage =
-          typeof errObj?.message === "string" && errObj.message.trim()
-            ? errObj.message.trim()
-            : `Upstream model request failed with HTTP ${res.status}.`;
+        const upstreamMessage = extractGeminiErrorMessage(parsed, res.status);
+        console.error(
+          `[mineiq-analyse] model=${model} attempt=${attemptIdx + 1} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
+        );
 
         lastStatus = res.status;
         lastMessage = upstreamMessage;
 
-        // If a model ID is retired or unavailable (404), fail over immediately to the next model
-        if (res.status === 404) {
-          sawTransient = true;
-          console.warn(
-            `[mineiq-analyse] Model ${model} returned 404; failing over to next model.`,
-          );
+        // 1. Invalid or unauthorized API key: stop immediately with clear error code
+        if (isApiKeyError(res.status, upstreamMessage, parsed)) {
+          return {
+            ok: false,
+            status: 401,
+            code: "API_KEY_INVALID",
+            message:
+              "The server Gemini API key is invalid or unauthorized. Please update GEMINI_API_KEY in Supabase Edge Function secrets.",
+          };
+        }
+
+        // 2. Skip 404 or 400 model-unsupported errors cleanly to the next available model
+        if (
+          res.status === 404 ||
+          (res.status === 400 && MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage))
+        ) {
           break;
         }
 
-        // Retry with short backoff on 429 / 503 / 5xx or transient overload messages, then fail over
-        if (isRetryableStatus(res.status, upstreamMessage)) {
-          sawTransient = true;
-          console.warn(
-            `[mineiq-analyse] Model ${model} attempt ${attempt} failed (HTTP ${res.status}): ${upstreamMessage.slice(0, 140)}`,
-          );
-          if (attempt < MAX_ATTEMPTS_PER_MODEL) {
-            const jitterMs = Math.floor(Math.random() * 180);
-            await sleep(BASE_RETRY_DELAY_MS * attempt + jitterMs);
+        // 3. Hard daily/billing quota exhaustion on this model: skip immediately to next model
+        if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
+          sawQuotaExceeded = true;
+          break;
+        }
+
+        // 4. Transient 429 rate-limit or 503/5xx high-demand errors: real backoff (700ms, then 1500ms)
+        if (
+          res.status === 429 ||
+          res.status === 503 ||
+          res.status === 500 ||
+          res.status === 502 ||
+          res.status === 504 ||
+          OVERLOADED_PATTERN.test(upstreamMessage)
+        ) {
+          sawOverloaded = true;
+          const remaining = params.totalBudgetMs - (Date.now() - startedAt);
+          if (attemptIdx === 0 && remaining > RETRY_DELAYS_MS[0] + 1500) {
+            await sleep(RETRY_DELAYS_MS[0]);
             continue;
+          }
+          if (
+            modelIdx < activeModels.length - 1 &&
+            remaining > RETRY_DELAYS_MS[1] + 1500
+          ) {
+            await sleep(RETRY_DELAYS_MS[1]);
           }
           break;
         }
 
-        // Non-retryable client error (e.g., invalid API key 401/403 or bad request 400)
+        // 5. Other non-retryable 400 bad-request payload errors
         return {
           ok: false,
           status: res.status,
-          message: upstreamMessage,
-          wasTransient: false,
+          code: "UPSTREAM_ERROR",
+          message:
+            "The intelligence request could not be processed. Please refine your prompt or attached files and try again.",
         };
       } catch (err) {
-        sawTransient = true;
+        sawOverloaded = true;
         const errMsg =
           err instanceof Error ? err.message : "Upstream network or timeout error.";
-        lastStatus = 503;
-        lastMessage = errMsg;
-        console.warn(
-          `[mineiq-analyse] Model ${model} attempt ${attempt} threw: ${errMsg.slice(0, 140)}`,
+        console.error(
+          `[mineiq-analyse] model=${model} attempt=${attemptIdx + 1} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
         );
-        if (attempt < MAX_ATTEMPTS_PER_MODEL) {
-          const jitterMs = Math.floor(Math.random() * 180);
-          await sleep(BASE_RETRY_DELAY_MS * attempt + jitterMs);
+        const remaining = params.totalBudgetMs - (Date.now() - startedAt);
+        if (attemptIdx === 0 && remaining > RETRY_DELAYS_MS[0] + 1500) {
+          await sleep(RETRY_DELAYS_MS[0]);
           continue;
         }
+        break;
       }
     }
   }
 
+  if (sawOverloaded) {
+    return {
+      ok: false,
+      status: 503,
+      code: "OVERLOADED",
+      message:
+        "The intelligence engine is temporarily experiencing high demand across available models. Please try again in a few seconds.",
+    };
+  }
+
+  if (sawQuotaExceeded) {
+    return {
+      ok: false,
+      status: 429,
+      code: "QUOTA_EXCEEDED",
+      message:
+        "The server Gemini API daily quota or billing limit has been reached. Check your Gemini API quota and billing settings.",
+    };
+  }
+
   return {
     ok: false,
-    status: sawTransient ? 503 : lastStatus,
-    message: sawTransient
-      ? "The intelligence engine is temporarily experiencing high demand across available models. Please try again in a few seconds."
-      : lastMessage,
-    wasTransient: sawTransient,
+    status: lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502,
+    code: "UPSTREAM_ERROR",
+    message:
+      scrubLogText(lastMessage) ||
+      "Could not complete the intelligence request across available models. Please try again.",
   };
 }
 
@@ -552,7 +835,11 @@ serve(async (req) => {
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       return new Response(
-        JSON.stringify({ error: "GEMINI_API_KEY is not configured in Supabase Edge Function secrets." }),
+        JSON.stringify({
+          code: "API_KEY_INVALID",
+          error:
+            "GEMINI_API_KEY is not configured in Supabase Edge Function secrets.",
+        }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
@@ -581,7 +868,17 @@ serve(async (req) => {
     const currentParts = buildCurrentUserParts(effectivePrompt, body?.attachments);
     const contents = buildGeminiContents(body?.history, currentParts, effectivePrompt);
 
-    const modelChain = isImageMode ? IMAGE_MODEL_CHAIN : TEXT_MODEL_CHAIN;
+    const discovery = await discoverActiveModels(apiKey, isImageMode);
+    if (!discovery.ok) {
+      return new Response(
+        JSON.stringify({ code: discovery.code, error: discovery.message }),
+        {
+          status: discovery.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
     const requestBody: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
@@ -594,17 +891,18 @@ serve(async (req) => {
     }
 
     const attempt = await generateWithFailover({
-      models: modelChain,
+      models: discovery.models,
       apiKey,
       requestBody,
       attemptTimeoutMs: isImageMode
         ? IMAGE_ATTEMPT_TIMEOUT_MS
         : TEXT_ATTEMPT_TIMEOUT_MS,
+      totalBudgetMs: isImageMode ? IMAGE_TOTAL_BUDGET_MS : TEXT_TOTAL_BUDGET_MS,
     });
 
     if (!attempt.ok) {
       return new Response(
-        JSON.stringify({ error: attempt.message }),
+        JSON.stringify({ code: attempt.code, error: attempt.message }),
         {
           status: attempt.status,
           headers: { ...corsHeaders, "Content-Type": "application/json" },

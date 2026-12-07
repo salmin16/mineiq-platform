@@ -173,6 +173,61 @@ const IMAGE_THINKING_STAGES = [
   'Finishing…',
 ] as const
 
+const CLIENT_RETRY_DELAYS_MS = [1500, 3000] as const
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  }
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function formatAnalysisErrorMessage(params: {
+  status: number
+  code?: string
+  error?: string
+  message?: string
+}): string {
+  const code = params.code?.toUpperCase()
+  const raw = (params.error || params.message || '').trim()
+
+  if (
+    code === 'API_KEY_INVALID' ||
+    /gemini_api_key is not configured|api[_ ]?key[_ ]?(invalid|not valid|expired)/i.test(
+      raw,
+    )
+  ) {
+    return 'The server Gemini API key is missing or invalid. Update GEMINI_API_KEY in Supabase Edge Function secrets and retry.'
+  }
+
+  if (code === 'QUOTA_EXCEEDED') {
+    return 'The Gemini API daily request quota or billing limit has been reached. Check your Gemini API quota and billing settings, then retry.'
+  }
+
+  if (code === 'OVERLOADED' || params.status === 503) {
+    return 'The intelligence engine is temporarily experiencing high demand. Please retry in a few seconds.'
+  }
+
+  if (params.status === 429) {
+    return (
+      raw ||
+      'The intelligence engine hit a temporary rate limit. Please retry in a few seconds.'
+    )
+  }
+
+  return raw || `Analysis request failed with status ${params.status}.`
+}
+
 const selectClass =
   'h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring'
 
@@ -423,7 +478,7 @@ export function WorkspacePage() {
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
-      const timeoutMs = shouldGenerateImage ? 45000 : 30000
+      const timeoutMs = shouldGenerateImage ? 65000 : 50000
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
 
       const now = Date.now()
@@ -571,53 +626,82 @@ export function WorkspacePage() {
       })
 
       try {
-        const res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
-          method: 'POST',
-          headers: getSupabaseFunctionHeaders(),
-          signal: controller.signal,
-          body: JSON.stringify({
-            prompt: text,
-            mode: requestMode,
-            history: priorHistory.length > 0 ? priorHistory : undefined,
-            attachments:
-              turnAttachments.length > 0
-                ? turnAttachments.map(toAttachmentPayload)
-                : undefined,
-            environment: effectiveEnvironment,
-            specialist: specialistName || 'Automatic Specialist Routing',
-            jurisdiction: jurisdiction || undefined,
-            commodity:
-              intake.commodity || selectedProject?.commodity || undefined,
-            miningMethod: selectedProject?.method || undefined,
-            units: 'SI',
-            experienceLevel: effectiveContext.level,
-            queryType: KIND_LABEL[intake.kind],
-            edseRequired: intake.edse,
-            safetyCritical: intake.safetyCritical,
-            missingEvidence: missing,
-            userMemory,
-          }),
+        const requestPayload = JSON.stringify({
+          prompt: text,
+          mode: requestMode,
+          history: priorHistory.length > 0 ? priorHistory : undefined,
+          attachments:
+            turnAttachments.length > 0
+              ? turnAttachments.map(toAttachmentPayload)
+              : undefined,
+          environment: effectiveEnvironment,
+          specialist: specialistName || 'Automatic Specialist Routing',
+          jurisdiction: jurisdiction || undefined,
+          commodity:
+            intake.commodity || selectedProject?.commodity || undefined,
+          miningMethod: selectedProject?.method || undefined,
+          units: 'SI',
+          experienceLevel: effectiveContext.level,
+          queryType: KIND_LABEL[intake.kind],
+          edseRequired: intake.edse,
+          safetyCritical: intake.safetyCritical,
+          missingEvidence: missing,
+          userMemory,
         })
 
-        const rawTextRes = await res.text()
         let data: {
           reply?: string
           followUps?: unknown
           images?: GeneratedImage[]
+          code?: string
           error?: string
           message?: string
         } = {}
-        try {
-          data = JSON.parse(rawTextRes)
-        } catch {
-          data = { error: rawTextRes || `HTTP ${res.status}` }
-        }
 
-        if (!res.ok) {
+        for (let attempt = 0; attempt <= CLIENT_RETRY_DELAYS_MS.length; attempt++) {
+          const res = await fetch(
+            `${SUPABASE_URL}/functions/v1/mineiq-analyse`,
+            {
+              method: 'POST',
+              headers: getSupabaseFunctionHeaders(),
+              signal: controller.signal,
+              body: requestPayload,
+            },
+          )
+
+          const rawTextRes = await res.text()
+          data = {}
+          try {
+            data = JSON.parse(rawTextRes)
+          } catch {
+            data = { error: rawTextRes || `HTTP ${res.status}` }
+          }
+
+          if (res.ok) {
+            break
+          }
+
+          const code = data?.code?.toUpperCase()
+          const isTransientOverload =
+            code !== 'API_KEY_INVALID' &&
+            code !== 'QUOTA_EXCEEDED' &&
+            (res.status === 503 || res.status === 429 || code === 'OVERLOADED')
+
+          if (isTransientOverload && attempt < CLIENT_RETRY_DELAYS_MS.length) {
+            await sleepWithAbort(
+              CLIENT_RETRY_DELAYS_MS[attempt],
+              controller.signal,
+            )
+            continue
+          }
+
           throw new Error(
-            data?.error ||
-              data?.message ||
-              `Analysis request failed with status ${res.status}.`,
+            formatAnalysisErrorMessage({
+              status: res.status,
+              code: data?.code,
+              error: data?.error,
+              message: data?.message,
+            }),
           )
         }
 
