@@ -4,7 +4,11 @@ import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 
-import { MineiqChartBlock } from '@/components/app/mineiq-chart-card'
+import {
+  MineiqChartBlock,
+  MineiqChartCard,
+  parseMineiqChartSpec,
+} from '@/components/app/mineiq-chart-card'
 import {
   normalizeLatexText,
   normalizeMathAndBlockFormatting,
@@ -233,20 +237,58 @@ function isSafeLinkHref(href: string | undefined): boolean {
   }
 }
 
-function extractChartSource(children: ReactNode): string | null {
-  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
-    return null
+function extractPlainTextFromNode(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node)
   }
-  const className = children.props.className ?? ''
-  if (!/\blanguage-mineiq-chart\b/i.test(className)) {
-    return null
+  if (Array.isArray(node)) {
+    return node.map(extractPlainTextFromNode).join('')
   }
-  const inner = children.props.children
-  if (typeof inner === 'string') return inner
-  if (Array.isArray(inner)) {
-    return inner.filter((part): part is string => typeof part === 'string').join('')
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractPlainTextFromNode(node.props.children)
   }
   return ''
+}
+
+function inspectPreChildForChart(
+  children: ReactNode,
+):
+  | { kind: 'explicit-chart'; raw: string }
+  | { kind: 'inferred-chart'; spec: NonNullable<ReturnType<typeof parseMineiqChartSpec>> }
+  | null {
+  const child = Array.isArray(children) ? children[0] : children
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) {
+    return null
+  }
+  const className = child.props.className ?? ''
+  const raw = extractPlainTextFromNode(child.props.children)
+
+  // Always intercept explicit ```mineiq-chart blocks
+  if (/\blanguage-mineiq-chart\b/i.test(className)) {
+    return { kind: 'explicit-chart', raw }
+  }
+
+  // Also intercept ```json or unlabeled fenced blocks whose JSON parses as a valid chart spec
+  const isJsonOrUnlabeled =
+    !className || /\blanguage-(?:json|jsonc|chart)\b/i.test(className)
+  if (isJsonOrUnlabeled && raw.trim().startsWith('{')) {
+    const spec = parseMineiqChartSpec(raw)
+    if (spec) {
+      return { kind: 'inferred-chart', spec }
+    }
+  }
+
+  return null
+}
+
+function ensureChartFencesOnOwnLines(input: string): string {
+  return input
+    // Separate glued opening ```mineiq-chart or ```json fences onto a dedicated line
+    .replace(/([^\n`])(```(?:mineiq-chart|json))/gi, '$1\n\n$2')
+    // Ensure a newline follows ```mineiq-chart, ```json or ``` immediately before `{`
+    .replace(/(```(?:mineiq-chart|json)?)[ \t]*(\{)/gi, '$1\n$2')
+    // Separate glued closing ``` immediately after `}` on the same line
+    .replace(/(\})[ \t]*(```)/g, '$1\n$2')
 }
 
 const REMARK_PLUGINS = [remarkGfm, remarkMath]
@@ -339,9 +381,12 @@ const MARKDOWN_COMPONENTS: Components = {
     <td className="px-3.5 py-2.5 align-top">{children}</td>
   ),
   pre: ({ children }) => {
-    const chartSource = extractChartSource(children)
-    if (chartSource !== null) {
-      return <MineiqChartBlock raw={chartSource} />
+    const detected = inspectPreChildForChart(children)
+    if (detected?.kind === 'explicit-chart') {
+      return <MineiqChartBlock raw={detected.raw} />
+    }
+    if (detected?.kind === 'inferred-chart') {
+      return <MineiqChartCard spec={detected.spec} />
     }
     return (
       <div className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-graphite p-3.5 text-graphite-foreground sm:p-4 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
@@ -350,6 +395,10 @@ const MARKDOWN_COMPONENTS: Components = {
     )
   },
   code: ({ className, children, ...props }) => {
+    const rawText = extractPlainTextFromNode(children)
+    if (className && /\blanguage-mineiq-chart\b/i.test(className)) {
+      return <MineiqChartBlock raw={rawText} />
+    }
     const isCodeBlock = Boolean(className && /language-/.test(className))
     if (isCodeBlock) {
       return (
@@ -389,7 +438,9 @@ const MARKDOWN_COMPONENTS: Components = {
  * math ($...$ and $$...$$) safely (throwOnError: false, trust: false, no raw HTML).
  */
 export function StructuredReply({ text }: { text: string }) {
-  const prepared = normalizeMathAndBlockFormatting(normalizeBreaks(text))
+  const prepared = normalizeMathAndBlockFormatting(
+    ensureChartFencesOnOwnLines(normalizeBreaks(text)),
+  )
 
   return (
     <div className="mineiq-prose min-w-0 space-y-4 break-words">

@@ -8,6 +8,7 @@ export type MineiqChartType = 'line' | 'area' | 'bar'
 export interface MineiqChartSeries {
   name: string
   values: number[]
+  unit?: string
 }
 
 export interface MineiqChartSpec {
@@ -91,14 +92,18 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
 
   const title = sanitizePlainString(obj.title, 110) || 'Engineering trend'
   const subtitle = sanitizePlainString(obj.subtitle, 140) || undefined
-  const xLabel = sanitizePlainString(obj.xLabel ?? obj.xAxisLabel, 48) || undefined
-  const yLabel = sanitizePlainString(obj.yLabel ?? obj.yAxisLabel, 48) || undefined
+  const xLabel =
+    sanitizePlainString(obj.xLabel ?? obj.xAxisLabel ?? obj.xAxis, 48) ||
+    undefined
+  const yLabel =
+    sanitizePlainString(obj.yLabel ?? obj.yAxisLabel ?? obj.yAxis, 48) ||
+    undefined
   const unit = sanitizePlainString(obj.unit, 20) || undefined
 
   let labels: string[]
   const series: MineiqChartSeries[] = []
 
-  // Canonical format: { labels: [...], series: [{ name, values }] }
+  // Canonical format: { labels: [...], series: [{ name, values | data, unit? }] }
   if (Array.isArray(obj.labels) && Array.isArray(obj.series)) {
     labels = obj.labels
       .slice(0, MAX_POINTS)
@@ -119,20 +124,23 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
       const name =
         sanitizePlainString(item.name ?? item.label, 48) ||
         `Series ${series.length + 1}`
+      const seriesUnit = sanitizePlainString(item.unit, 20) || undefined
       series.push({
         name,
         values: rawVals.slice(0, labels.length),
+        unit: seriesUnit,
       })
     }
   } else if (Array.isArray(obj.data) && obj.data.length > 0) {
     // Secondary structured tabular format: { data: [{ label: "...", SeriesA: 12, SeriesB: 15 }] }
     const rows = obj.data.slice(0, MAX_POINTS)
+    const labelKeys = new Set(['label', 'x', 'name', 'category', 'step', 'time'])
     const seriesKeys = new Set<string>()
     for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) return null
       const rec = row as Record<string, unknown>
       for (const [k, v] of Object.entries(rec)) {
-        if (k === 'label' || k === 'x' || k === 'name') continue
+        if (labelKeys.has(k)) continue
         if (typeof v === 'number' && Number.isFinite(v)) {
           seriesKeys.add(k)
         }
@@ -144,7 +152,8 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
 
     labels = rows.map((row, idx) => {
       const rec = row as Record<string, unknown>
-      const rawLbl = rec.label ?? rec.x ?? rec.name
+      const rawLbl =
+        rec.label ?? rec.x ?? rec.name ?? rec.category ?? rec.step ?? rec.time
       return (
         sanitizePlainString(
           typeof rawLbl === 'number' && Number.isFinite(rawLbl)
@@ -200,6 +209,7 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
     series: series.map((s) => ({
       name: s.name,
       values: s.values.slice(0, pointCount),
+      unit: s.unit,
     })),
   }
 }
@@ -348,6 +358,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
               inspectedIdx !== null
                 ? s.values[inspectedIdx]
                 : s.values[s.values.length - 1]
+            const seriesUnit = s.unit ?? spec.unit
             return (
               <span
                 key={`${s.name}-${sIdx}`}
@@ -363,7 +374,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                 </span>
                 <span className="font-data text-[0.72rem] font-semibold text-foreground tabular">
                   {formatMetricNumber(displayVal)}
-                  {spec.unit ? ` ${spec.unit}` : ''}
+                  {seriesUnit ? ` ${seriesUnit}` : ''}
                 </span>
               </span>
             )
@@ -385,10 +396,10 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
             </span>
             <span className="font-data text-foreground/90 tabular">
               {spec.series
-                .map(
-                  (s) =>
-                    `${s.name}: ${formatMetricNumber(s.values[inspectedIdx])}${spec.unit ? ` ${spec.unit}` : ''}`,
-                )
+                .map((s) => {
+                  const u = s.unit ?? spec.unit
+                  return `${s.name}: ${formatMetricNumber(s.values[inspectedIdx])}${u ? ` ${u}` : ''}`
+                })
                 .join(' · ')}
             </span>
           </>
@@ -628,10 +639,10 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                 ? padLeft + xStep * idx
                 : Math.max(padLeft, getBucketCenterX(idx) - hitWidth / 2)
             const summary = spec.series
-              .map(
-                (s) =>
-                  `${s.name} ${formatMetricNumber(s.values[idx])}${spec.unit ? ` ${spec.unit}` : ''}`,
-              )
+              .map((s) => {
+                const u = s.unit ?? spec.unit
+                return `${s.name} ${formatMetricNumber(s.values[idx])}${u ? ` ${u}` : ''}`
+              })
               .join(', ')
 
             return (

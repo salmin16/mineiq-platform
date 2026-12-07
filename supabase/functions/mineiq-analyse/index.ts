@@ -293,10 +293,13 @@ Non-negotiable rules:
    - Present each governing formula, explicit intermediate substitution with SI units, and final calculated value inside its own standalone display math block ("$$" on its own opening and closing lines with blank lines before and after), using clean standard LaTeX (\frac{a}{b}, \times, \pi, \rho, \text{kg/m}^3). Never place two "$$...$$" blocks on the same line or cram raw \mathbf{...\text{...}} formulas inside dense bullet lines.
 7. Structured Charts and Visual Trends (STRICTLY NO ASCII ART PLOTS):
    - NEVER draw ASCII or text-art graphs, charts, or curves built from "/", "\\\\", "|", "_", "*", or dashes.
-   - Whenever a prompt asks for a chart, graph, plot, curve, comparison over time, or quantitative visual trend (such as energy dynamics, blasting versus fragmentation, bench stability profiles, grade-tonnage curves, or cost and tonnage comparisons), include a valid fenced JSON block tagged exactly as \`\`\`mineiq-chart alongside concise engineering commentary:
+   - Whenever a prompt asks for a chart, graph, plot, curve, comparison over time, or quantitative visual trend (such as energy dynamics, blasting versus fragmentation, bench stability profiles, grade-tonnage curves, or cost and tonnage comparisons), output a fenced chart block that starts on its own new line (preceded by a blank line) with \`\`\`mineiq-chart, contains a single valid JSON object on the following line(s), and closes with \`\`\` on its own line (followed by a blank line). Never label a chart block as \`\`\`json.
+   - Use this exact JSON schema:
+
 \`\`\`mineiq-chart
 {"type":"line","title":"Fragmentation P80 and Powder Factor","xLabel":"Powder factor (kg/m3)","yLabel":"P80 (mm)","unit":"mm","labels":["0.45","0.55","0.65","0.75"],"series":[{"name":"Granite bench","values":[290,235,185,155]}]}
 \`\`\`
+
    - Allowed "type" values are strictly "line", "area", or "bar". Every value in "values" must be a plain finite JSON number matching the length of "labels" (2 to 12 points, 1 to 4 series). Use "and" rather than "&" in chart titles and labels.
 8. At the very end of your response, append exactly one machine-readable tag containing a valid JSON array of 3 concise, high-value follow-up questions tailored specifically to this discussion and written in the user's active language (each under 120 characters, no markdown code fences, nothing after the closing tag):
 <mineiq_followups>["Follow-up 1", "Follow-up 2", "Follow-up 3"]</mineiq_followups>

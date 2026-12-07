@@ -124,17 +124,32 @@ export function sanitizeSharedText(raw: string): string {
  */
 export function sanitizeSharePlainText(raw: string): string {
   const withoutCharts = sanitizeSharedText(raw).replace(
-    /```mineiq-chart\s*([\s\S]*?)```/gi,
-    (_m, rawJson: string) => {
+    /```(?:mineiq-chart|json)?\s*\n?(\{[\s\S]*?\})\s*```/gi,
+    (full, rawJson: string) => {
       try {
-        const parsed = JSON.parse(rawJson.trim()) as { title?: unknown }
-        if (typeof parsed?.title === 'string' && parsed.title.trim()) {
-          return `Chart: ${parsed.title.trim()}.`
+        const parsed = JSON.parse(rawJson.trim()) as {
+          type?: unknown
+          title?: unknown
+          series?: unknown
+          data?: unknown
+        }
+        const isChart =
+          (parsed.type === 'line' ||
+            parsed.type === 'area' ||
+            parsed.type === 'bar') &&
+          (Array.isArray(parsed.series) || Array.isArray(parsed.data))
+        if (isChart) {
+          if (typeof parsed.title === 'string' && parsed.title.trim()) {
+            return `Chart: ${parsed.title.trim()}.`
+          }
+          return ''
         }
       } catch {
-        // Ignore invalid chart JSON in plain-text excerpt
+        if (/^```mineiq-chart/i.test(full)) {
+          return ''
+        }
       }
-      return ''
+      return full
     },
   )
 

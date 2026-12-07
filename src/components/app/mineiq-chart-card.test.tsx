@@ -129,4 +129,54 @@ describe('mineiq-chart schema validation, security and responsive rendering', ()
     expect(excerpt).toContain('Chart: Fragmentation P80 and Powder Factor.')
     expect(excerpt).not.toContain('"series"')
   })
+
+  it('intercepts ```json and unlabeled fenced chart JSON blocks (including flexible series data/unit and tabular data shapes) while keeping non-chart JSON as code', () => {
+    const markdown = [
+      'Here is the energy profile:',
+      '```json',
+      JSON.stringify({
+        type: 'area',
+        title: 'Blast Energy and Burden Profile',
+        xLabel: 'Burden (m)',
+        yLabel: 'Energy (MJ/t)',
+        labels: ['2.5', '3.0', '3.5'],
+        series: [{ name: 'Emulsion', data: [2.8, 2.2, 1.7], unit: 'MJ/t' }],
+      }),
+      '```',
+      '',
+      '```',
+      JSON.stringify({
+        type: 'bar',
+        title: 'Shift Tonnage by Fleet',
+        unit: 't',
+        data: [
+          { label: 'Day', TruckA: 4200, TruckB: 3900 },
+          { label: 'Night', TruckA: 4050, TruckB: 3800 },
+        ],
+      }),
+      '```',
+      '',
+      'Normal non-chart JSON stays a code block:',
+      '```json',
+      '{"site":"Kilima","active":true}',
+      '```',
+    ].join('\n')
+
+    const { container } = render(<StructuredReply text={markdown} />)
+
+    expect(
+      screen.getByRole('figure', { name: 'Chart: Blast Energy and Burden Profile' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('figure', { name: 'Chart: Shift Tonnage by Fleet' }),
+    ).toBeInTheDocument()
+
+    // Per-series unit rendered cleanly
+    expect(screen.getByText('1.7 MJ/t')).toBeInTheDocument()
+
+    // Only the normal non-chart JSON remains inside a <pre> code block
+    const preBlocks = container.querySelectorAll('pre')
+    expect(preBlocks).toHaveLength(1)
+    expect(preBlocks[0].textContent).toContain('"site":"Kilima"')
+  })
 })
