@@ -34,6 +34,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { AttachmentPreviewCard } from '@/components/app/attachment-preview-cards'
 import {
   ShareChatDialog,
   type ActiveShareState,
@@ -84,9 +85,10 @@ import {
 import {
   ACCEPTED_FILE_INPUT,
   MAX_ATTACHMENTS,
-  formatFileSize,
   isExplicitImageRequest,
   parseAttachmentFile,
+  revokeAllAttachmentPreviewUrls,
+  revokeAttachmentPreviewUrl,
   toAttachmentMeta,
   toAttachmentPayload,
   type PendingAttachment,
@@ -108,7 +110,6 @@ import {
   setActiveWorkspaceSessionId,
   upsertWorkspaceSession,
   useWorkspaceSessions,
-  type AttachmentKind,
   type ChatMessage,
   type ConversationSession,
   type ExperienceLevel,
@@ -147,19 +148,6 @@ const selectClass =
 
 function formatLabel(value: string): string {
   return value.replace(/\s*&\s*/g, ' and ')
-}
-
-function getAttachmentIcon(kind: AttachmentKind) {
-  switch (kind) {
-    case 'image':
-      return FileImage
-    case 'spreadsheet':
-      return FileSpreadsheet
-    case 'pdf':
-    case 'document':
-    case 'text':
-      return FileText
-  }
 }
 
 export function WorkspacePage() {
@@ -201,7 +189,12 @@ export function WorkspacePage() {
   const threadRef = useRef<HTMLDivElement | null>(null)
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null)
   const handledUrlQueryRef = useRef<string | null>(null)
+  const attachmentsRef = useRef<PendingAttachment[]>(attachments)
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+
+  useEffect(() => {
+    attachmentsRef.current = attachments
+  }, [attachments])
 
   const context = activeSession ? activeSession.context : draftContext
   const isAnalysing =
@@ -238,11 +231,12 @@ export function WorkspacePage() {
     })
   }, [])
 
-  // Abort any in-flight request and stop speech playback on unmount
+  // Abort any in-flight request, stop speech playback and revoke object URLs on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort()
       stopSpeaking()
+      revokeAllAttachmentPreviewUrls(attachmentsRef.current)
     }
   }, [])
 
@@ -300,7 +294,13 @@ export function WorkspacePage() {
       }
 
       if (parsed.length > 0) {
-        setAttachments((prev) => [...prev, ...parsed].slice(0, MAX_ATTACHMENTS))
+        setAttachments((prev) => {
+          const combined = [...prev, ...parsed]
+          const kept = combined.slice(0, MAX_ATTACHMENTS)
+          const dropped = combined.slice(MAX_ATTACHMENTS)
+          revokeAllAttachmentPreviewUrls(dropped)
+          return kept
+        })
       }
       for (const msg of errors) {
         toast.error(msg)
@@ -311,7 +311,13 @@ export function WorkspacePage() {
   )
 
   const handleRemoveAttachment = (id: string) => {
-    setAttachments((prev) => prev.filter((item) => item.id !== id))
+    setAttachments((prev) => {
+      const target = prev.find((item) => item.id === id)
+      if (target) {
+        revokeAttachmentPreviewUrl(target)
+      }
+      return prev.filter((item) => item.id !== id)
+    })
   }
 
   const sendMessage = useCallback(
@@ -638,6 +644,8 @@ export function WorkspacePage() {
     setDraft('')
     setAttachments([])
     setImageMode(false)
+    // Release pending blob preview URLs immediately on submit (thread renders compact thumbnails)
+    revokeAllAttachmentPreviewUrls(nextAttachments)
     void sendMessage(nextDraft, {
       turnAttachments: nextAttachments,
       forceImageMode: nextImageMode,
@@ -1215,25 +1223,15 @@ function UserMessageTurn({
     <div className="group flex flex-col items-end gap-1">
       <div className="min-w-0 max-w-[92%] space-y-2.5 rounded-2xl border border-border/60 bg-muted/60 px-4 py-3 text-[0.94rem] leading-relaxed break-words text-foreground sm:max-w-[85%] sm:px-5 sm:py-3.5">
         {message.attachments && message.attachments.length > 0 ? (
-          <ul className="flex flex-wrap gap-1.5" aria-label="Attached files">
-            {message.attachments.map((file) => {
-              const Icon = getAttachmentIcon(file.kind)
-              return (
-                <li
-                  key={file.id}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground/85"
-                >
-                  <Icon
-                    className="size-3.5 shrink-0 text-gold-strong"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{file.name}</span>
-                  <span className="shrink-0 font-data text-[0.68rem] text-muted-foreground">
-                    {formatFileSize(file.size)}
-                  </span>
-                </li>
-              )
-            })}
+          <ul
+            className="flex flex-wrap items-start gap-2"
+            aria-label="Attached files"
+          >
+            {message.attachments.map((file) => (
+              <li key={file.id} className="max-w-full">
+                <AttachmentPreviewCard item={file} variant="message" />
+              </li>
+            ))}
           </ul>
         ) : null}
         <p className="whitespace-pre-wrap">{message.content}</p>
@@ -2378,14 +2376,34 @@ function WorkspaceComposer({
         }}
       />
 
-      {/* Removable active mode, attachment and (in compact mode) context chips */}
-      {attachments.length > 0 ||
-      isParsingFiles ||
-      imageMode ||
-      (compact && hasCustomContext) ? (
+      {/* Rich image thumbnails and structured document preview cards above Ask MINEIQ */}
+      {attachments.length > 0 || isParsingFiles ? (
+        <div
+          className="mb-2 flex flex-wrap items-start gap-2 px-1"
+          aria-label="Attached files preview"
+        >
+          {attachments.map((file) => (
+            <AttachmentPreviewCard
+              key={file.id}
+              item={file}
+              variant="composer"
+              onRemove={onRemoveAttachment}
+            />
+          ))}
+          {isParsingFiles ? (
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin text-gold-strong motion-reduce:animate-none" />
+              Reading files…
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Removable active mode and (in compact mode) context chips */}
+      {imageMode || (compact && hasCustomContext) ? (
         <div
           className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1"
-          aria-label="Active tools and attachments"
+          aria-label="Active tools and context"
         >
           {imageMode ? (
             <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gold/45 bg-gold-soft/75 py-0.5 pr-1 pl-2 text-xs font-medium text-gold-foreground">
@@ -2420,38 +2438,6 @@ function WorkspaceComposer({
                 </button>
               ))
             : null}
-          {attachments.map((file) => {
-            const Icon = getAttachmentIcon(file.kind)
-            return (
-              <span
-                key={file.id}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-muted/60 py-0.5 pr-1 pl-2 text-xs text-foreground"
-              >
-                <Icon
-                  className="size-3.5 shrink-0 text-gold-strong"
-                  aria-hidden="true"
-                />
-                <span className="max-w-44 truncate">{file.name}</span>
-                <span className="shrink-0 font-data text-[0.68rem] text-muted-foreground">
-                  {formatFileSize(file.size)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onRemoveAttachment(file.id)}
-                  aria-label={`Remove attachment ${file.name}`}
-                  className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              </span>
-            )
-          })}
-          {isParsingFiles ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-0.5 text-xs text-muted-foreground">
-              <Loader2 className="size-3 animate-spin text-gold-strong motion-reduce:animate-none" />
-              Reading files…
-            </span>
-          ) : null}
         </div>
       ) : null}
 

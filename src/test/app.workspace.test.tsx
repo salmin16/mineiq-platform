@@ -658,15 +658,33 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(screen.getByRole('button', { name: 'Tanzania' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
 
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:http://localhost/pit-wall-preview')
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+
     const fileInput = screen.getByLabelText('Upload files')
     const csvFile = new File(['hole,depth_m\nH1,12.5\nH2,13.0'], 'blast.csv', {
       type: 'text/csv',
     })
-    await user.upload(fileInput, csvFile)
+    const imgFile = new File(
+      [new Uint8Array([137, 80, 78, 71])],
+      'pit-wall.png',
+      { type: 'image/png' },
+    )
+    await user.upload(fileInput, [csvFile, imgFile])
 
     await waitFor(() => {
       expect(screen.getByText('blast.csv')).toBeInTheDocument()
+      expect(screen.getByText('CSV')).toBeInTheDocument()
+      expect(screen.getByAltText('pit-wall.png')).toHaveAttribute(
+        'src',
+        'blob:http://localhost/pit-wall-preview',
+      )
     })
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
 
     await user.click(
       screen.getByRole('button', { name: 'Add files and more' }),
@@ -690,6 +708,15 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       ).toBeInTheDocument()
     })
 
+    // Blob preview URL was revoked on submit while submitted message keeps clean thumbnail
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith(
+      'blob:http://localhost/pit-wall-preview',
+    )
+    expect(screen.getByAltText('pit-wall.png')).toHaveAttribute(
+      'src',
+      expect.stringMatching(/^data:image\/png;base64,/),
+    )
+
     expect(
       screen.getByRole('button', { name: /Download PNG/i }),
     ).toBeInTheDocument()
@@ -697,8 +724,9 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
     expect(sent.mode).toBe('image')
-    expect(sent.attachments).toHaveLength(1)
+    expect(sent.attachments).toHaveLength(2)
     expect(sent.attachments[0].name).toBe('blast.csv')
+    expect(sent.attachments[1].name).toBe('pit-wall.png')
   })
 
   it('allows copying and editing user questions inline with truncation and fresh regeneration', async () => {

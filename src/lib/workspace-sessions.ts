@@ -42,6 +42,8 @@ export interface ChatAttachmentMeta {
   size: number
   mimeType: string
   kind: AttachmentKind
+  thumbnailDataUrl?: string
+  previewExcerpt?: string
 }
 
 export interface GeneratedImage {
@@ -172,13 +174,18 @@ export function saveSessions(sessions: ConversationSession[]): void {
   try {
     window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(trimmed))
   } catch {
-    // If large base64 generated images exceed localStorage quota, persist text/metadata safely
+    // If large base64 generated images or thumbnails exceed localStorage quota, persist text/metadata safely
     try {
       const compact = trimmed.map((session) => ({
         ...session,
-        messages: session.messages.map((m) =>
-          m.images && m.images.length > 0 ? { ...m, images: undefined } : m,
-        ),
+        messages: session.messages.map((m) => ({
+          ...m,
+          images: undefined,
+          attachments: m.attachments?.map((att) => ({
+            ...att,
+            thumbnailDataUrl: undefined,
+          })),
+        })),
       }))
       window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(compact))
     } catch {
