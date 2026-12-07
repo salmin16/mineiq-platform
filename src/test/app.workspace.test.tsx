@@ -5,7 +5,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -813,5 +813,178 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(stored[0].messages[0].content).toBe(
       'Updated powder factor for 115 mm emulsion holes',
     )
+  })
+
+  it('shows floating scroll-to-bottom button when scrolled up in active chat, renders compact composer and filters Recents via top-bar search', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    saveSessions([
+      {
+        id: 'sess-en-1',
+        title: 'Bench fragmentation study',
+        createdAt: 1_700_000_002_000,
+        updatedAt: 1_700_000_002_000,
+        pinned: true,
+        pinnedAt: 1_700_000_002_500,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'm1',
+            role: 'user',
+            content: 'How do we tune burden and spacing in granite?',
+            timestamp: 1_700_000_002_000,
+          },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'Use Kuz-Ram P80 checks and verify subdrill.',
+            timestamp: 1_700_000_002_100,
+          },
+        ],
+      },
+      {
+        id: 'sess-sw-2',
+        title: 'Tathmini ya uchenjuaji dhahabu',
+        createdAt: 1_700_000_001_000,
+        updatedAt: 1_700_000_001_000,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'm3',
+            role: 'user',
+            content: 'Tafadhali chambua mchakato wa CIL kwa dhahabu Geita',
+            timestamp: 1_700_000_001_000,
+          },
+          {
+            id: 'm4',
+            role: 'assistant',
+            content: 'Kagua ukubwa wa kusaga P80 na kiwango cha cyanide.',
+            timestamp: 1_700_000_001_100,
+          },
+        ],
+      },
+    ])
+    window.sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, 'sess-en-1')
+
+    renderApp('/app/workspace')
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Use Kuz-Ram P80 checks and verify subdrill.'),
+      ).toBeInTheDocument()
+    })
+
+    // Active chat uses compact low-profile single-row composer with Ask MINEIQ placeholder
+    const composerInput = screen.getByPlaceholderText(
+      'Ask MINEIQ',
+    ) as HTMLTextAreaElement
+    expect(composerInput.rows).toBe(1)
+
+    // Floating scroll-to-bottom button appears when scrolled up > 120px and smooth-scrolls on click
+    const thread = screen.getByLabelText('Conversation thread')
+    const scrollToMock = vi.fn()
+    Object.defineProperty(thread, 'scrollHeight', {
+      value: 1400,
+      configurable: true,
+    })
+    Object.defineProperty(thread, 'clientHeight', {
+      value: 500,
+      configurable: true,
+    })
+    Object.defineProperty(thread, 'scrollTop', {
+      value: 200,
+      writable: true,
+      configurable: true,
+    })
+    Object.defineProperty(thread, 'scrollTo', {
+      value: scrollToMock,
+      configurable: true,
+    })
+
+    expect(
+      screen.queryByRole('button', { name: 'Scroll to latest message' }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.scroll(thread)
+
+    const scrollBtn = await screen.findByRole('button', {
+      name: 'Scroll to latest message',
+    })
+    expect(scrollBtn).toBeInTheDocument()
+
+    await user.click(scrollBtn)
+    await waitFor(() => {
+      expect(scrollToMock).toHaveBeenCalledWith({
+        top: 1400,
+        behavior: 'smooth',
+      })
+    })
+
+    // Once scrolled back to the bottom, the button hides cleanly
+    Object.defineProperty(thread, 'scrollTop', {
+      value: 900,
+      writable: true,
+      configurable: true,
+    })
+    fireEvent.scroll(thread)
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('button', { name: 'Scroll to latest message' }),
+      ).not.toBeInTheDocument()
+    })
+
+    // Top-bar Search button filters Recents live by Swahili message content and opens matching chat
+    const sidebar = screen.getByLabelText('Workspace sidebar')
+    await user.click(
+      within(sidebar).getByRole('button', { name: 'Search recent chats' }),
+    )
+    const searchInput = within(sidebar).getByLabelText('Filter recent chats')
+
+    // Match inside Swahili message body ("Geita")
+    await user.type(searchInput, 'Geita')
+    expect(
+      within(sidebar).getByRole('button', {
+        name: /^Tathmini ya uchenjuaji dhahabu$/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(sidebar).queryByRole('button', {
+        name: /^Bench fragmentation study$/i,
+      }),
+    ).not.toBeInTheDocument()
+
+    // Non-matching query displays concise no-matches state
+    await user.clear(searchInput)
+    await user.type(searchInput, 'xyznonexistent')
+    expect(
+      within(sidebar).getByText('No matching chats found'),
+    ).toBeInTheDocument()
+
+    // Escape clears search filter and restores full pinned-first list
+    await user.keyboard('{Escape}')
+    expect(
+      within(sidebar).getByRole('button', {
+        name: /^Bench fragmentation study$/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(sidebar).getByRole('button', {
+        name: /^Tathmini ya uchenjuaji dhahabu$/i,
+      }),
+    ).toBeInTheDocument()
+
+    // Filter again and click match to open Swahili conversation
+    await user.type(searchInput, 'uchenjuaji')
+    await user.click(
+      within(sidebar).getByRole('button', {
+        name: /^Tathmini ya uchenjuaji dhahabu$/i,
+      }),
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByText('Kagua ukubwa wa kusaga P80 na kiwango cha cyanide.'),
+      ).toBeInTheDocument()
+    })
   })
 })

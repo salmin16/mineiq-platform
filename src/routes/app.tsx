@@ -166,6 +166,7 @@ export function AppLayout() {
             </SheetTrigger>
             <SheetContent
               side="left"
+              showCloseButton={false}
               className="h-[100dvh] max-h-[100dvh] w-[min(85vw,18rem)] gap-0 border-sidebar-border/70 bg-sidebar p-0 text-sidebar-foreground"
             >
               <SheetTitle className="sr-only">Navigation</SheetTitle>
@@ -173,7 +174,10 @@ export function AppLayout() {
                 MINEIQ navigation, environments, recent conversations and user
                 profile
               </SheetDescription>
-              <SidebarNav onNavigate={() => setMobileOpen(false)} />
+              <SidebarNav
+                onNavigate={() => setMobileOpen(false)}
+                onCloseDrawer={() => setMobileOpen(false)}
+              />
             </SheetContent>
           </Sheet>
 
@@ -219,7 +223,7 @@ export function AppLayout() {
         <main
           className={cn(
             'mx-auto w-full max-w-content flex-1 px-4 sm:px-6 lg:px-10',
-            isWorkspace ? 'py-4 sm:py-6' : 'py-8',
+            isWorkspace ? 'py-2 sm:py-3' : 'py-8',
           )}
         >
           <Outlet />

@@ -8,12 +8,13 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Search,
   Share2,
   SquarePen,
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -65,7 +66,13 @@ const ORDERED_ENVIRONMENTS: MineEnvironment[] = SIDEBAR_ENV_ORDER.map((id) =>
   ENVIRONMENTS.find((env) => env.id === id),
 ).filter((env): env is MineEnvironment => Boolean(env))
 
-export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+export function SidebarNav({
+  onNavigate,
+  onCloseDrawer,
+}: {
+  onNavigate?: () => void
+  onCloseDrawer?: () => void
+}) {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { sessions, activeSessionId } = useWorkspaceSessions()
@@ -74,6 +81,11 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   // Collapsed by default so the sidebar stays calm and balanced
   const [environmentsOpen, setEnvironmentsOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+
+  // Live Recents search state
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   // Inline rename state
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -84,6 +96,14 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const [activeShare, setActiveShare] = useState<ActiveShareState | null>(null)
 
   useEffect(() => {
+    if (!searchOpen) return
+    const frameId = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [searchOpen])
+
+  useEffect(() => {
     if (!renamingId) return
     const frameId = window.requestAnimationFrame(() => {
       renameInputRef.current?.focus()
@@ -91,6 +111,29 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     })
     return () => window.cancelAnimationFrame(frameId)
   }, [renamingId])
+
+  const trimmedSearch = searchQuery.trim().toLocaleLowerCase()
+  const filteredSessions = useMemo(() => {
+    if (!trimmedSearch) return sessions
+    return sessions.filter((session) => {
+      if (session.title.toLocaleLowerCase().includes(trimmedSearch)) {
+        return true
+      }
+      return session.messages.some(
+        (m) =>
+          !m.error && m.content.toLocaleLowerCase().includes(trimmedSearch),
+      )
+    })
+  }, [sessions, trimmedSearch])
+
+  const handleToggleSearch = () => {
+    setSearchOpen((prev) => {
+      if (prev) {
+        setSearchQuery('')
+      }
+      return !prev
+    })
+  }
 
   const handleNewChat = () => {
     startNewWorkspaceChat()
@@ -208,8 +251,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div className="flex h-full max-h-[100dvh] flex-col bg-sidebar text-sidebar-foreground">
-      {/* Brand header (pr-14 clears the mobile drawer close button cleanly) */}
-      <div className="flex shrink-0 items-center justify-between px-4 pt-5 pr-14 pb-4 lg:pr-4">
+      {/* Brand header with Search button beside drawer Close button */}
+      <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
         <Link
           to="/app/workspace"
           onClick={onNavigate}
@@ -218,7 +261,82 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         >
           <Logo />
         </Link>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={handleToggleSearch}
+            aria-label="Search recent chats"
+            aria-expanded={searchOpen}
+            aria-controls="sidebar-recents-search"
+            className={cn(
+              'flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:min-h-[34px] lg:min-w-[34px]',
+              searchOpen
+                ? 'bg-sidebar-accent text-gold'
+                : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground',
+            )}
+          >
+            <Search className="size-4" aria-hidden="true" />
+          </button>
+
+          {onCloseDrawer ? (
+            <button
+              type="button"
+              onClick={onCloseDrawer}
+              aria-label="Close navigation"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       </div>
+
+      {/* Expandable live search bar for saved Recents */}
+      {searchOpen ? (
+        <div id="sidebar-recents-search" className="shrink-0 px-3 pb-3">
+          <div className="flex items-center gap-1.5 rounded-lg border border-sidebar-border/80 bg-sidebar-accent/65 px-2.5 focus-within:border-gold/60">
+            <Search
+              className="size-3.5 shrink-0 text-sidebar-foreground/55"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  if (searchQuery) {
+                    setSearchQuery('')
+                  } else {
+                    setSearchOpen(false)
+                  }
+                }
+              }}
+              placeholder="Search recent chats…"
+              aria-label="Filter recent chats"
+              className="min-h-[40px] min-w-0 flex-1 bg-transparent text-base text-sidebar-accent-foreground placeholder:text-sidebar-foreground/45 outline-none lg:min-h-[34px] lg:text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (searchQuery) {
+                  setSearchQuery('')
+                  searchInputRef.current?.focus()
+                } else {
+                  setSearchOpen(false)
+                }
+              }}
+              aria-label={searchQuery ? 'Clear search' : 'Close search'}
+              className="flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-border/60 hover:text-sidebar-accent-foreground lg:min-h-[26px] lg:min-w-[26px]"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* Section 1: Sober, crisp New chat action */}
       <div className="shrink-0 px-3 pb-3">
@@ -294,7 +412,9 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           <p className="eyebrow text-sidebar-foreground/50">Recents</p>
           {sessions.length > 0 ? (
             <span className="font-data text-[0.65rem] text-sidebar-foreground/45 tabular">
-              {sessions.length}
+              {trimmedSearch
+                ? `${filteredSessions.length} / ${sessions.length}`
+                : sessions.length}
             </span>
           ) : null}
         </div>
@@ -314,9 +434,25 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                 automatically.
               </p>
             </div>
+          ) : filteredSessions.length === 0 ? (
+            <div className="px-3 py-4 text-xs leading-relaxed text-sidebar-foreground/55">
+              <p className="font-medium text-sidebar-foreground/75">
+                No matching chats found
+              </p>
+              <p className="mt-1 text-[0.72rem] text-sidebar-foreground/45">
+                Try another keyword or clear your search filter.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-2.5 inline-flex min-h-[36px] items-center rounded-md border border-sidebar-border/60 px-2.5 py-1 text-[0.72rem] font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent lg:min-h-[28px]"
+              >
+                Clear search
+              </button>
+            </div>
           ) : (
             <ul className="space-y-0.5" aria-label="Recent conversations">
-              {sessions.map((session) => {
+              {filteredSessions.map((session) => {
                 const isActive =
                   isOnWorkspace && session.id === activeSessionId
                 const isRenaming = renamingId === session.id

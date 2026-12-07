@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
   Check,
@@ -167,15 +168,39 @@ export function WorkspacePage() {
   const [stageIndex, setStageIndex] = useState(0)
 
   const abortRef = useRef<AbortController | null>(null)
+  const threadRef = useRef<HTMLDivElement | null>(null)
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null)
   const handledUrlQueryRef = useRef<string | null>(null)
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
 
   const context = activeSession ? activeSession.context : draftContext
   const isAnalysing =
     pendingSessionId !== null && pendingSessionId === activeSession?.id
 
+  const updateScrollToBottomState = useCallback(() => {
+    const el = threadRef.current
+    if (!el) {
+      setShowScrollToBottom(false)
+      return
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowScrollToBottom(distanceFromBottom > 120)
+  }, [])
+
   const scrollToBottom = useCallback(() => {
     window.requestAnimationFrame(() => {
+      const container = threadRef.current
+      if (container && typeof container.scrollTo === 'function') {
+        try {
+          container.scrollTo({
+            top: container.scrollHeight,
+            behavior: 'smooth',
+          })
+          return
+        } catch {
+          // Fallback below for environments without Element.scrollTo
+        }
+      }
       const el = bottomAnchorRef.current
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -722,8 +747,8 @@ export function WorkspacePage() {
       className={cn(
         'mx-auto flex w-full min-w-0 max-w-3xl flex-col',
         hasMessages
-          ? 'min-h-[calc(100dvh-6.5rem)]'
-          : 'min-h-[calc(100dvh-7.5rem)] justify-center',
+          ? 'h-[calc(100dvh-4.5rem)] sm:h-[calc(100dvh-5rem)]'
+          : 'min-h-[calc(100dvh-6.5rem)] justify-center',
       )}
     >
       {/* Clean personalized welcome state OR chronological multi-turn thread */}
@@ -766,9 +791,11 @@ export function WorkspacePage() {
         </div>
       ) : (
         <>
-          {/* Chronological multi-turn thread */}
+          {/* Chronological multi-turn scrollable thread */}
           <div
-            className="flex-1 space-y-6 pt-2 pb-6"
+            ref={threadRef}
+            onScroll={updateScrollToBottomState}
+            className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain pt-2 pr-0.5 pb-6"
             aria-live="polite"
             aria-label="Conversation thread"
           >
@@ -853,9 +880,21 @@ export function WorkspacePage() {
             <div ref={bottomAnchorRef} className="h-1" aria-hidden="true" />
           </div>
 
-          {/* Sticky bottom composer for continuous follow-up turns */}
-          <div className="sticky bottom-0 z-20 bg-gradient-to-t from-background via-background/95 to-transparent pt-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
+          {/* Docked compact bottom composer with centered floating scroll-to-bottom button */}
+          <div className="relative z-20 shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent pt-2 pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
+            {showScrollToBottom ? (
+              <button
+                type="button"
+                onClick={scrollToBottom}
+                aria-label="Scroll to latest message"
+                className="absolute -top-12 left-1/2 z-30 flex size-10 -translate-x-1/2 items-center justify-center rounded-full border border-border/80 bg-card/95 text-foreground shadow-md backdrop-blur transition-colors hover:border-gold/60 hover:bg-card focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:size-9"
+              >
+                <ArrowDown className="size-4" aria-hidden="true" />
+              </button>
+            ) : null}
+
             <WorkspaceComposer
+              compact
               draft={draft}
               onDraftChange={setDraft}
               onSubmit={handleSubmit}
@@ -1367,6 +1406,7 @@ function AssistantMessageCard({
 }
 
 function WorkspaceComposer({
+  compact = false,
   draft,
   onDraftChange,
   onSubmit,
@@ -1385,6 +1425,7 @@ function WorkspaceComposer({
   onResetContext,
   placeholder,
 }: {
+  compact?: boolean
   draft: string
   onDraftChange: (value: string) => void
   onSubmit: () => void
@@ -1407,6 +1448,15 @@ function WorkspaceComposer({
   const [toolsView, setToolsView] = useState<'menu' | 'context'>('menu')
   const [isDragging, setIsDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el || !compact) return
+    el.style.height = 'auto'
+    const maxHeight = 144
+    el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`
+  }, [draft, compact])
 
   const handleToolsOpenChange = (open: boolean) => {
     setToolsOpen(open)
@@ -1469,6 +1519,252 @@ function WorkspaceComposer({
     !isParsingFiles &&
     (Boolean(draft.trim()) || attachments.length > 0)
 
+  const toolsPopover = (
+    <Popover open={toolsOpen} onOpenChange={handleToolsOpenChange}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          disabled={disabled}
+          aria-label="Open workspace tools"
+          aria-expanded={toolsOpen}
+          className={cn(
+            'relative shrink-0 rounded-lg border transition-colors',
+            compact
+              ? 'min-h-[38px] min-w-[38px] sm:min-h-8 sm:min-w-8 sm:size-8'
+              : 'min-h-[40px] min-w-[40px] sm:min-h-8 sm:min-w-8 sm:size-8',
+            imageMode || hasCustomContext
+              ? 'border-gold/50 bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
+              : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
+          )}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={8}
+        collisionPadding={12}
+        className={cn(
+          'rounded-xl border-border/80 bg-card shadow-md',
+          toolsView === 'context'
+            ? 'w-[min(20rem,calc(100vw-2rem))] p-4'
+            : 'w-56 max-w-[calc(100vw-2rem)] p-1.5',
+        )}
+      >
+        {toolsView === 'menu' ? (
+          <div role="menu" aria-label="Workspace tools" className="space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={disabled || isParsingFiles}
+              onClick={() => {
+                handleToolsOpenChange(false)
+                fileInputRef.current?.click()
+              }}
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9"
+            >
+              <Paperclip
+                className="size-4 shrink-0 text-gold-strong"
+                aria-hidden="true"
+              />
+              <span className="flex-1">Attach</span>
+              <span className="text-[0.68rem] text-muted-foreground">
+                Files
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => setToolsView('context')}
+              className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
+            >
+              <SlidersHorizontal
+                className="size-4 shrink-0 text-gold-strong"
+                aria-hidden="true"
+              />
+              <span className="flex-1">Context</span>
+              {hasCustomContext ? (
+                <span className="rounded-full bg-gold-soft px-1.5 py-0.5 font-data text-[0.65rem] text-gold-foreground">
+                  {activeBadges.length}
+                </span>
+              ) : null}
+              <ChevronRight
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </button>
+
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={imageMode}
+              disabled={disabled}
+              onClick={() => {
+                onToggleImageMode()
+                handleToolsOpenChange(false)
+              }}
+              className={cn(
+                'flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9',
+                imageMode
+                  ? 'bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
+                  : 'text-foreground hover:bg-muted/70',
+              )}
+            >
+              <ImageIcon
+                className="size-4 shrink-0 text-gold-strong"
+                aria-hidden="true"
+              />
+              <span className="flex-1">Generate image</span>
+              {imageMode ? (
+                <Check
+                  className="size-3.5 shrink-0 text-gold-strong"
+                  aria-hidden="true"
+                />
+              ) : null}
+            </button>
+          </div>
+        ) : (
+          <div>
+            <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setToolsView('menu')}
+                  aria-label="Back to workspace tools"
+                  className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <ArrowLeft className="size-3.5" aria-hidden="true" />
+                </button>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    Workspace context
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Optional parameters sent with your prompt.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToolsOpenChange(false)}
+                aria-label="Close context menu"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="mt-3.5 space-y-3">
+              <div className="space-y-1">
+                <Label htmlFor="ws-env" className="text-xs">
+                  Environment
+                </Label>
+                <select
+                  id="ws-env"
+                  value={context.environment}
+                  onChange={(e) => onEnvironmentChange(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="auto">Automatic</option>
+                  {ENVIRONMENTS.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.shortName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="ws-spec" className="text-xs">
+                  Specialist
+                </Label>
+                <select
+                  id="ws-spec"
+                  value={context.specialist}
+                  onChange={(e) => onSpecialistChange(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="auto">Automatic routing</option>
+                  {SPECIALISTS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {formatLabel(s.name)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="ws-proj" className="text-xs">
+                  Project
+                </Label>
+                <select
+                  id="ws-proj"
+                  value={context.project}
+                  onChange={(e) => onProjectChange(e.target.value)}
+                  className={selectClass}
+                >
+                  <option value="none">No project</option>
+                  {SAMPLE_PROJECTS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (sample)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="ws-level" className="text-xs">
+                  Experience level
+                </Label>
+                <select
+                  id="ws-level"
+                  value={context.level}
+                  onChange={(e) =>
+                    onLevelChange(e.target.value as ExperienceLevel)
+                  }
+                  className={selectClass}
+                >
+                  {EXPERIENCE_LEVELS.map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
+              {hasCustomContext ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onResetContext}
+                  className="h-9 px-2 text-xs text-muted-foreground sm:h-8"
+                >
+                  <RotateCcw className="size-3.5" /> Reset
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => handleToolsOpenChange(false)}
+                className="h-9 bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2 sm:h-8"
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+
   return (
     <form
       onSubmit={(e) => {
@@ -1491,7 +1787,8 @@ function WorkspaceComposer({
         }
       }}
       className={cn(
-        'min-w-0 rounded-2xl border bg-card p-2.5 transition-colors focus-within:border-foreground/30 motion-reduce:transition-none sm:p-3',
+        'min-w-0 rounded-2xl border bg-card transition-colors focus-within:border-foreground/30 motion-reduce:transition-none',
+        compact ? 'px-2 py-1.5 sm:px-2.5' : 'p-2.5 sm:p-3',
         isDragging
           ? 'border-dashed border-gold bg-gold-soft/30'
           : 'border-border/80',
@@ -1513,14 +1810,17 @@ function WorkspaceComposer({
         }}
       />
 
-      {/* Removable active mode and attachment chips */}
-      {attachments.length > 0 || isParsingFiles || imageMode ? (
+      {/* Removable active mode, attachment and (in compact mode) context chips */}
+      {attachments.length > 0 ||
+      isParsingFiles ||
+      imageMode ||
+      (compact && hasCustomContext) ? (
         <div
-          className="mb-2 flex flex-wrap items-center gap-1.5 px-1"
+          className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1"
           aria-label="Active tools and attachments"
         >
           {imageMode ? (
-            <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gold/45 bg-gold-soft/75 py-1 pr-1 pl-2.5 text-xs font-medium text-gold-foreground">
+            <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gold/45 bg-gold-soft/75 py-0.5 pr-1 pl-2 text-xs font-medium text-gold-foreground">
               <ImageIcon
                 className="size-3.5 shrink-0 text-gold-strong"
                 aria-hidden="true"
@@ -1536,12 +1836,28 @@ function WorkspaceComposer({
               </button>
             </span>
           ) : null}
+          {compact && hasCustomContext
+            ? activeBadges.map((badge) => (
+                <button
+                  key={badge.id}
+                  type="button"
+                  title={badge.title}
+                  onClick={() => {
+                    setToolsView('context')
+                    setToolsOpen(true)
+                  }}
+                  className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[0.68rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
+                >
+                  {badge.label}
+                </button>
+              ))
+            : null}
           {attachments.map((file) => {
             const Icon = getAttachmentIcon(file.kind)
             return (
               <span
                 key={file.id}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-muted/60 py-1 pr-1 pl-2.5 text-xs text-foreground"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-muted/60 py-0.5 pr-1 pl-2 text-xs text-foreground"
               >
                 <Icon
                   className="size-3.5 shrink-0 text-gold-strong"
@@ -1563,7 +1879,7 @@ function WorkspaceComposer({
             )
           })}
           {isParsingFiles ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-0.5 text-xs text-muted-foreground">
               <Loader2 className="size-3 animate-spin text-gold-strong motion-reduce:animate-none" />
               Reading files…
             </span>
@@ -1574,302 +1890,104 @@ function WorkspaceComposer({
       <Label htmlFor="ws-prompt" className="sr-only">
         Your question or operational problem
       </Label>
-      <Textarea
-        id="ws-prompt"
-        value={draft}
-        onChange={(e) => onDraftChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            onSubmit()
-          }
-        }}
-        rows={2}
-        maxLength={4000}
-        placeholder={
-          isDragging ? 'Drop files here to attach…' : placeholder
-        }
-        className="min-h-16 resize-none border-0 bg-transparent px-1.5 text-base leading-relaxed shadow-none focus-visible:ring-0 sm:text-[0.95rem]"
-      />
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <Popover open={toolsOpen} onOpenChange={handleToolsOpenChange}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={disabled}
-                aria-label="Open workspace tools"
-                aria-expanded={toolsOpen}
-                className={cn(
-                  'relative min-h-[40px] min-w-[40px] rounded-lg border transition-colors sm:min-h-8 sm:min-w-8 sm:size-8',
-                  imageMode || hasCustomContext
-                    ? 'border-gold/50 bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
-                    : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
-                )}
-              >
-                <Plus className="size-4" aria-hidden="true" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              align="start"
-              sideOffset={8}
-              collisionPadding={12}
-              className={cn(
-                'rounded-xl border-border/80 bg-card shadow-md',
-                toolsView === 'context'
-                  ? 'w-[min(20rem,calc(100vw-2rem))] p-4'
-                  : 'w-56 max-w-[calc(100vw-2rem)] p-1.5',
-              )}
+      {compact ? (
+        /* Sleek low-profile single-row typing bar for active chats */
+        <div className="flex items-end gap-1.5">
+          <div className="pb-0.5">{toolsPopover}</div>
+          <Textarea
+            ref={textareaRef}
+            id="ws-prompt"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                onSubmit()
+              }
+            }}
+            rows={1}
+            maxLength={4000}
+            placeholder={
+              isDragging ? 'Drop files here to attach…' : placeholder
+            }
+            className="min-h-[44px] max-h-36 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1.5 py-2.5 text-base leading-snug shadow-none focus-visible:ring-0 sm:min-h-[38px] sm:py-2 sm:text-[0.94rem]"
+          />
+          <div className="pb-0.5">
+            <Button
+              type="submit"
+              size="icon"
+              disabled={!canSubmit}
+              aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
+              className="min-h-[38px] min-w-[38px] shrink-0 rounded-xl bg-graphite text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:min-w-8 sm:size-8"
             >
-              {toolsView === 'menu' ? (
-                <div role="menu" aria-label="Workspace tools" className="space-y-0.5">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={disabled || isParsingFiles}
-                    onClick={() => {
-                      handleToolsOpenChange(false)
-                      fileInputRef.current?.click()
-                    }}
-                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9"
-                  >
-                    <Paperclip
-                      className="size-4 shrink-0 text-gold-strong"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">Attach</span>
-                    <span className="text-[0.68rem] text-muted-foreground">
-                      Files
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => setToolsView('context')}
-                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
-                  >
-                    <SlidersHorizontal
-                      className="size-4 shrink-0 text-gold-strong"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">Context</span>
-                    {hasCustomContext ? (
-                      <span className="rounded-full bg-gold-soft px-1.5 py-0.5 font-data text-[0.65rem] text-gold-foreground">
-                        {activeBadges.length}
-                      </span>
-                    ) : null}
-                    <ChevronRight
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={imageMode}
-                    disabled={disabled}
-                    onClick={() => {
-                      onToggleImageMode()
-                      handleToolsOpenChange(false)
-                    }}
-                    className={cn(
-                      'flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9',
-                      imageMode
-                        ? 'bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
-                        : 'text-foreground hover:bg-muted/70',
-                    )}
-                  >
-                    <ImageIcon
-                      className="size-4 shrink-0 text-gold-strong"
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">Generate image</span>
-                    {imageMode ? (
-                      <Check
-                        className="size-3.5 shrink-0 text-gold-strong"
-                        aria-hidden="true"
-                      />
-                    ) : null}
-                  </button>
-                </div>
-              ) : (
-                <div>
-                  <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setToolsView('menu')}
-                        aria-label="Back to workspace tools"
-                        className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <ArrowLeft className="size-3.5" aria-hidden="true" />
-                      </button>
-                      <div>
-                        <p className="text-sm font-semibold text-foreground">
-                          Workspace context
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          Optional parameters sent with your prompt.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleToolsOpenChange(false)}
-                      aria-label="Close context menu"
-                      className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <X className="size-4" />
-                    </button>
-                  </div>
-
-                  <div className="mt-3.5 space-y-3">
-                    <div className="space-y-1">
-                      <Label htmlFor="ws-env" className="text-xs">
-                        Environment
-                      </Label>
-                      <select
-                        id="ws-env"
-                        value={context.environment}
-                        onChange={(e) => onEnvironmentChange(e.target.value)}
-                        className={selectClass}
-                      >
-                        <option value="auto">Automatic</option>
-                        {ENVIRONMENTS.map((e) => (
-                          <option key={e.id} value={e.id}>
-                            {e.shortName}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label htmlFor="ws-spec" className="text-xs">
-                        Specialist
-                      </Label>
-                      <select
-                        id="ws-spec"
-                        value={context.specialist}
-                        onChange={(e) => onSpecialistChange(e.target.value)}
-                        className={selectClass}
-                      >
-                        <option value="auto">Automatic routing</option>
-                        {SPECIALISTS.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {formatLabel(s.name)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label htmlFor="ws-proj" className="text-xs">
-                        Project
-                      </Label>
-                      <select
-                        id="ws-proj"
-                        value={context.project}
-                        onChange={(e) => onProjectChange(e.target.value)}
-                        className={selectClass}
-                      >
-                        <option value="none">No project</option>
-                        {SAMPLE_PROJECTS.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} (sample)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label htmlFor="ws-level" className="text-xs">
-                        Experience level
-                      </Label>
-                      <select
-                        id="ws-level"
-                        value={context.level}
-                        onChange={(e) =>
-                          onLevelChange(e.target.value as ExperienceLevel)
-                        }
-                        className={selectClass}
-                      >
-                        {EXPERIENCE_LEVELS.map((l) => (
-                          <option key={l} value={l}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
-                    {hasCustomContext ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={onResetContext}
-                        className="h-9 px-2 text-xs text-muted-foreground sm:h-8"
-                      >
-                        <RotateCcw className="size-3.5" /> Reset
-                      </Button>
-                    ) : (
-                      <span />
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => handleToolsOpenChange(false)}
-                      className="h-9 bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2 sm:h-8"
-                    >
-                      Done
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </PopoverContent>
-          </Popover>
-
-          {/* Compact badges for non-default context selections */}
-          {hasCustomContext ? (
-            <div
-              className="flex flex-wrap items-center gap-1"
-              aria-label="Active context selections"
-            >
-              {activeBadges.map((badge) => (
-                <button
-                  key={badge.id}
-                  type="button"
-                  title={badge.title}
-                  onClick={() => {
-                    setToolsView('context')
-                    setToolsOpen(true)
-                  }}
-                  className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2.5 py-0.5 text-[0.7rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
-                >
-                  {badge.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
+              <ArrowUp className="size-4 text-gold" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
+      ) : (
+        /* Balanced welcoming composer on the fresh workspace canvas */
+        <>
+          <Textarea
+            ref={textareaRef}
+            id="ws-prompt"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                onSubmit()
+              }
+            }}
+            rows={2}
+            maxLength={4000}
+            placeholder={
+              isDragging ? 'Drop files here to attach…' : placeholder
+            }
+            className="min-h-16 resize-none border-0 bg-transparent px-1.5 text-base leading-relaxed shadow-none focus-visible:ring-0 sm:text-[0.95rem]"
+          />
 
-        <Button
-          type="submit"
-          size="sm"
-          disabled={!canSubmit}
-          aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
-          className="ml-auto min-h-[40px] shrink-0 rounded-lg bg-graphite px-3.5 text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8 sm:px-3"
-        >
-          {imageMode ? 'Generate' : 'Analyse'}
-          <ArrowUp className="size-3.5 text-gold" />
-        </Button>
-      </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {toolsPopover}
+
+              {/* Compact badges for non-default context selections */}
+              {hasCustomContext ? (
+                <div
+                  className="flex flex-wrap items-center gap-1"
+                  aria-label="Active context selections"
+                >
+                  {activeBadges.map((badge) => (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      title={badge.title}
+                      onClick={() => {
+                        setToolsView('context')
+                        setToolsOpen(true)
+                      }}
+                      className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2.5 py-0.5 text-[0.7rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
+                    >
+                      {badge.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!canSubmit}
+              aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
+              className="ml-auto min-h-[40px] shrink-0 rounded-lg bg-graphite px-3.5 text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8 sm:px-3"
+            >
+              {imageMode ? 'Generate' : 'Analyse'}
+              <ArrowUp className="size-3.5 text-gold" />
+            </Button>
+          </div>
+        </>
+      )}
     </form>
   )
 }
