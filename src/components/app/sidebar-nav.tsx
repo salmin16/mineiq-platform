@@ -5,6 +5,7 @@ import {
   LogOut,
   MessageSquare,
   MoreHorizontal,
+  PanelLeftClose,
   Pencil,
   Pin,
   PinOff,
@@ -22,6 +23,7 @@ import {
   type ActiveShareState,
 } from '@/components/app/share-chat-dialog'
 import { Logo } from '@/components/brand/logo'
+import { ActionTooltip } from '@/components/ui/action-tooltip'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,10 +70,10 @@ const ORDERED_ENVIRONMENTS: MineEnvironment[] = SIDEBAR_ENV_ORDER.map((id) =>
 
 export function SidebarNav({
   onNavigate,
-  onCloseDrawer,
+  onCloseSidebar,
 }: {
   onNavigate?: () => void
-  onCloseDrawer?: () => void
+  onCloseSidebar?: () => void
 }) {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
@@ -251,7 +253,7 @@ export function SidebarNav({
 
   return (
     <div className="flex h-full max-h-[100dvh] flex-col bg-sidebar text-sidebar-foreground">
-      {/* Brand header with Search button beside drawer Close button */}
+      {/* Brand header with Search and Close sidebar toggle buttons */}
       <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
         <Link
           to="/app/workspace"
@@ -263,31 +265,37 @@ export function SidebarNav({
         </Link>
 
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={handleToggleSearch}
-            aria-label="Search recent chats"
-            aria-expanded={searchOpen}
-            aria-controls="sidebar-recents-search"
-            className={cn(
-              'flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:min-h-[34px] lg:min-w-[34px]',
-              searchOpen
-                ? 'bg-sidebar-accent text-gold'
-                : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground',
-            )}
-          >
-            <Search className="size-4" aria-hidden="true" />
-          </button>
-
-          {onCloseDrawer ? (
+          <ActionTooltip label="Search" side="bottom">
             <button
               type="button"
-              onClick={onCloseDrawer}
-              aria-label="Close navigation"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none"
+              onClick={handleToggleSearch}
+              title="Search"
+              aria-label="Search"
+              aria-expanded={searchOpen}
+              aria-controls="sidebar-recents-search"
+              className={cn(
+                'flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:min-h-[34px] lg:min-w-[34px]',
+                searchOpen
+                  ? 'bg-sidebar-accent text-gold'
+                  : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground',
+              )}
             >
-              <X className="size-4" aria-hidden="true" />
+              <Search className="size-4" aria-hidden="true" />
             </button>
+          </ActionTooltip>
+
+          {onCloseSidebar ? (
+            <ActionTooltip label="Close sidebar" side="bottom">
+              <button
+                type="button"
+                onClick={onCloseSidebar}
+                title="Close sidebar"
+                aria-label="Close sidebar"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:min-h-[34px] lg:min-w-[34px]"
+              >
+                <PanelLeftClose className="size-4" aria-hidden="true" />
+              </button>
+            </ActionTooltip>
           ) : null}
         </div>
       </div>

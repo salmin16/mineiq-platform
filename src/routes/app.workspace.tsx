@@ -28,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { StructuredReply } from '@/components/app/structured-reply'
+import { ActionTooltip } from '@/components/ui/action-tooltip'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -1521,27 +1522,34 @@ function WorkspaceComposer({
 
   const toolsPopover = (
     <Popover open={toolsOpen} onOpenChange={handleToolsOpenChange}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={disabled}
-          aria-label="Open workspace tools"
-          aria-expanded={toolsOpen}
-          className={cn(
-            'relative shrink-0 rounded-lg border transition-colors',
-            compact
-              ? 'min-h-[38px] min-w-[38px] sm:min-h-8 sm:min-w-8 sm:size-8'
-              : 'min-h-[40px] min-w-[40px] sm:min-h-8 sm:min-w-8 sm:size-8',
-            imageMode || hasCustomContext
-              ? 'border-gold/50 bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
-              : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
-          )}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-        </Button>
-      </PopoverTrigger>
+      <ActionTooltip
+        label="Add files and more"
+        side="top"
+        disabled={toolsOpen}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={disabled}
+            title="Add files and more"
+            aria-label="Add files and more"
+            aria-expanded={toolsOpen}
+            className={cn(
+              'relative shrink-0 rounded-lg border transition-colors',
+              compact
+                ? 'min-h-[38px] min-w-[38px] sm:min-h-8 sm:min-w-8 sm:size-8'
+                : 'min-h-[40px] min-w-[40px] sm:min-h-8 sm:min-w-8 sm:size-8',
+              imageMode || hasCustomContext
+                ? 'border-gold/50 bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
+                : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
+            )}
+          >
+            <Plus className="size-4" aria-hidden="true" />
+          </Button>
+        </PopoverTrigger>
+      </ActionTooltip>
       <PopoverContent
         align="start"
         sideOffset={8}

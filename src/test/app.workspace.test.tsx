@@ -642,10 +642,12 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       screen.getByPlaceholderText('Ask MINEIQ'),
     ).toBeInTheDocument()
 
-    // Open collapsible + workspace tools menu to configure Context and Generate image
-    await user.click(
-      screen.getByRole('button', { name: 'Open workspace tools' }),
-    )
+    // Open collapsible + workspace tools menu ("Add files and more") to configure Context and Generate image
+    const toolsTrigger = screen.getByRole('button', {
+      name: 'Add files and more',
+    })
+    expect(toolsTrigger).toHaveAttribute('title', 'Add files and more')
+    await user.click(toolsTrigger)
     await user.click(await screen.findByRole('menuitem', { name: /Context/i }))
     await user.selectOptions(screen.getByLabelText('Project'), 'kilima-ug')
     await user.selectOptions(
@@ -667,7 +669,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     })
 
     await user.click(
-      screen.getByRole('button', { name: 'Open workspace tools' }),
+      screen.getByRole('button', { name: 'Add files and more' }),
     )
     await user.click(
       await screen.findByRole('menuitemcheckbox', { name: /Generate image/i }),
@@ -934,11 +936,28 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       ).not.toBeInTheDocument()
     })
 
-    // Top-bar Search button filters Recents live by Swahili message content and opens matching chat
+    // Top-bar Search and Close sidebar buttons beside logo with tooltips and toggle behavior
     const sidebar = screen.getByLabelText('Workspace sidebar')
-    await user.click(
-      within(sidebar).getByRole('button', { name: 'Search recent chats' }),
+    const closeSidebarBtn = within(sidebar).getByRole('button', {
+      name: 'Close sidebar',
+    })
+    expect(closeSidebarBtn).toHaveAttribute('title', 'Close sidebar')
+    await user.click(closeSidebarBtn)
+
+    // Reopen desktop sidebar from the workspace header
+    const openSidebarButtons = screen.getAllByRole('button', {
+      name: 'Open sidebar',
+    })
+    const desktopReopenBtn = openSidebarButtons.find(
+      (btn) => !btn.hasAttribute('aria-haspopup'),
     )
+    expect(desktopReopenBtn).toBeDefined()
+    expect(desktopReopenBtn).toHaveAttribute('title', 'Open sidebar')
+    await user.click(desktopReopenBtn!)
+
+    const searchBtn = within(sidebar).getByRole('button', { name: 'Search' })
+    expect(searchBtn).toHaveAttribute('title', 'Search')
+    await user.click(searchBtn)
     const searchInput = within(sidebar).getByLabelText('Filter recent chats')
 
     // Match inside Swahili message body ("Geita")

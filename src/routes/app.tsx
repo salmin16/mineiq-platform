@@ -9,8 +9,6 @@ import {
 import {
   ArrowRight,
   Loader2,
-  Menu,
-  PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
   Sparkles,
@@ -19,6 +17,7 @@ import { useEffect, useState } from 'react'
 
 import { SidebarNav } from '@/components/app/sidebar-nav'
 import { Logo } from '@/components/brand/logo'
+import { ActionTooltip } from '@/components/ui/action-tooltip'
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -27,6 +26,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { ENVIRONMENTS } from '@/config/environments'
 import {
   loadAuthSession,
@@ -136,99 +136,105 @@ export function AppLayout() {
         : 'Intelligence Workspace')
 
   return (
-    <div className="flex min-h-[100dvh] overflow-x-clip bg-background">
-      {/* Desktop collapsible navigation rail */}
-      <aside
-        aria-label="Workspace sidebar"
-        className={cn(
-          'sticky top-0 hidden h-[100dvh] shrink-0 overflow-hidden border-r border-sidebar-border/60 bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none lg:block',
-          desktopCollapsed ? 'w-0 border-r-0' : 'w-[16.5rem]',
-        )}
-      >
-        <div className="h-full w-[16.5rem]">
-          <SidebarNav />
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border/60 bg-background/90 px-3 backdrop-blur sm:px-6">
-          {/* Mobile slide-over drawer trigger */}
-          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="min-h-[44px] min-w-[44px] lg:hidden"
-                aria-label="Open navigation"
-              >
-                <Menu className="size-5" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent
-              side="left"
-              showCloseButton={false}
-              className="h-[100dvh] max-h-[100dvh] w-[min(85vw,18rem)] gap-0 border-sidebar-border/70 bg-sidebar p-0 text-sidebar-foreground"
-            >
-              <SheetTitle className="sr-only">Navigation</SheetTitle>
-              <SheetDescription className="sr-only">
-                MINEIQ navigation, environments, recent conversations and user
-                profile
-              </SheetDescription>
-              <SidebarNav
-                onNavigate={() => setMobileOpen(false)}
-                onCloseDrawer={() => setMobileOpen(false)}
-              />
-            </SheetContent>
-          </Sheet>
-
-          {/* Desktop sidebar collapse / expand toggle */}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => setDesktopCollapsed((c) => !c)}
-            aria-label={
-              desktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
-            }
-            aria-expanded={!desktopCollapsed}
-            className="hidden min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground lg:inline-flex"
-          >
-            {desktopCollapsed ? (
-              <PanelLeftOpen className="size-4" />
-            ) : (
-              <PanelLeftClose className="size-4" />
-            )}
-          </Button>
-
-          <p className="min-w-0 truncate text-sm text-muted-foreground">
-            <span className="hidden sm:inline">MINEIQ / </span>
-            <span className="font-medium text-foreground">{current}</span>
-          </p>
-
-          {!isWorkspace ? (
-            <div className="ml-auto flex items-center gap-2">
-              <Button
-                asChild
-                size="sm"
-                className="bg-graphite text-graphite-foreground hover:bg-graphite-2"
-              >
-                <Link to="/app/workspace">
-                  <Sparkles className="text-gold" /> Ask MINEIQ
-                </Link>
-              </Button>
-            </div>
-          ) : null}
-        </header>
-
-        <main
+    <TooltipProvider delayDuration={80} skipDelayDuration={120}>
+      <div className="flex min-h-[100dvh] overflow-x-clip bg-background">
+        {/* Desktop collapsible navigation rail */}
+        <aside
+          aria-label="Workspace sidebar"
           className={cn(
-            'mx-auto w-full max-w-content flex-1 px-4 sm:px-6 lg:px-10',
-            isWorkspace ? 'py-2 sm:py-3' : 'py-8',
+            'sticky top-0 hidden h-[100dvh] shrink-0 overflow-hidden border-r border-sidebar-border/60 bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none lg:block',
+            desktopCollapsed ? 'w-0 border-r-0' : 'w-[16.5rem]',
           )}
         >
-          <Outlet />
-        </main>
+          <div className="h-full w-[16.5rem]">
+            <SidebarNav
+              onCloseSidebar={() => setDesktopCollapsed(true)}
+            />
+          </div>
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border/60 bg-background/90 px-3 backdrop-blur sm:px-6">
+            {/* Mobile slide-over drawer trigger */}
+            <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+              <ActionTooltip label="Open sidebar" side="bottom">
+                <SheetTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Open sidebar"
+                    aria-label="Open sidebar"
+                    className="min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground lg:hidden"
+                  >
+                    <PanelLeftOpen className="size-4" aria-hidden="true" />
+                  </Button>
+                </SheetTrigger>
+              </ActionTooltip>
+              <SheetContent
+                side="left"
+                showCloseButton={false}
+                className="h-[100dvh] max-h-[100dvh] w-[min(85vw,18rem)] gap-0 border-sidebar-border/70 bg-sidebar p-0 text-sidebar-foreground"
+              >
+                <SheetTitle className="sr-only">Navigation</SheetTitle>
+                <SheetDescription className="sr-only">
+                  MINEIQ navigation, environments, recent conversations and user
+                  profile
+                </SheetDescription>
+                <SidebarNav
+                  onNavigate={() => setMobileOpen(false)}
+                  onCloseSidebar={() => setMobileOpen(false)}
+                />
+              </SheetContent>
+            </Sheet>
+
+            {/* Desktop reopen sidebar toggle (shown in top-left when sidebar is collapsed) */}
+            {desktopCollapsed ? (
+              <ActionTooltip label="Open sidebar" side="bottom">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setDesktopCollapsed(false)}
+                  title="Open sidebar"
+                  aria-label="Open sidebar"
+                  aria-expanded={false}
+                  className="hidden min-h-[44px] min-w-[44px] text-muted-foreground hover:text-foreground lg:inline-flex"
+                >
+                  <PanelLeftOpen className="size-4" aria-hidden="true" />
+                </Button>
+              </ActionTooltip>
+            ) : null}
+
+            <p className="min-w-0 truncate text-sm text-muted-foreground">
+              <span className="hidden sm:inline">MINEIQ / </span>
+              <span className="font-medium text-foreground">{current}</span>
+            </p>
+
+            {!isWorkspace ? (
+              <div className="ml-auto flex items-center gap-2">
+                <Button
+                  asChild
+                  size="sm"
+                  className="bg-graphite text-graphite-foreground hover:bg-graphite-2"
+                >
+                  <Link to="/app/workspace">
+                    <Sparkles className="text-gold" /> Ask MINEIQ
+                  </Link>
+                </Button>
+              </div>
+            ) : null}
+          </header>
+
+          <main
+            className={cn(
+              'mx-auto w-full max-w-content flex-1 px-4 sm:px-6 lg:px-10',
+              isWorkspace ? 'py-2 sm:py-3' : 'py-8',
+            )}
+          >
+            <Outlet />
+          </main>
+        </div>
       </div>
-    </div>
+    </TooltipProvider>
   )
 }

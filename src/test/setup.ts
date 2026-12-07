@@ -6,4 +6,11 @@ afterEach(cleanup)
 
 if (typeof window !== 'undefined') {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  }
 }
