@@ -15,6 +15,7 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
+  Mic,
   Paperclip,
   Pencil,
   Plus,
@@ -22,6 +23,9 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -56,7 +60,19 @@ import {
   buildDynamicFollowUpPrompts,
   detectPreferredLanguage,
   detectRecurringMiningInterests,
+  type SupportedLanguageCode,
 } from '@/lib/workspace-memory'
+import {
+  appendTranscriptToDraft,
+  formatSpeechErrorMessage,
+  getSpeechRecognitionConstructor,
+  getVoiceLanguageName,
+  isSpeechSynthesisSupported,
+  resolveVoiceLocale,
+  speakMarkdownReply,
+  stopSpeaking,
+  type BrowserSpeechRecognition,
+} from '@/lib/workspace-voice'
 import {
   ACCEPTED_FILE_INPUT,
   MAX_ATTACHMENTS,
@@ -167,6 +183,9 @@ export function WorkspacePage() {
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null)
   const [pendingMode, setPendingMode] = useState<'text' | 'image'>('text')
   const [stageIndex, setStageIndex] = useState(0)
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(
+    null,
+  )
 
   const abortRef = useRef<AbortController | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
@@ -209,12 +228,18 @@ export function WorkspacePage() {
     })
   }, [])
 
-  // Abort any in-flight request on unmount
+  // Abort any in-flight request and stop speech playback on unmount
   useEffect(() => {
     return () => {
       abortRef.current?.abort()
+      stopSpeaking()
     }
   }, [])
+
+  // Stop speech playback cleanly when switching chats or starting a new chat
+  useEffect(() => {
+    stopSpeaking()
+  }, [activeSessionId])
 
   // Cycle progressively through thinking stages while awaiting synthesis
   useEffect(() => {
@@ -735,6 +760,55 @@ export function WorkspacePage() {
     sessions,
   ])
 
+  const handleToggleSpeak = useCallback(
+    (message: ChatMessage) => {
+      if (speakingMessageId === message.id) {
+        stopSpeaking()
+        setSpeakingMessageId(null)
+        return
+      }
+
+      if (!isSpeechSynthesisSupported()) {
+        toast.error('Read aloud is not supported in this browser.')
+        return
+      }
+
+      const detected = detectPreferredLanguage(message.content, sessions)
+      setSpeakingMessageId(message.id)
+      const started = speakMarkdownReply({
+        text: message.content,
+        languageCode: detected.code,
+        onEnd: () => {
+          setSpeakingMessageId((current) =>
+            current === message.id ? null : current,
+          )
+        },
+        onError: () => {
+          setSpeakingMessageId((current) =>
+            current === message.id ? null : current,
+          )
+        },
+      })
+      if (!started) {
+        setSpeakingMessageId(null)
+        toast.error('Nothing readable to play for this response.')
+      }
+    },
+    [speakingMessageId, sessions],
+  )
+
+  const voiceLanguageCode = useMemo<SupportedLanguageCode>(() => {
+    const sample = draft.trim() || latestUserMessage?.content || ''
+    return detectPreferredLanguage(sample, sessions).code
+  }, [draft, latestUserMessage, sessions])
+
+  const activeSpeakingMessageId = useMemo(() => {
+    if (!speakingMessageId) return null
+    return messages.some((m) => m.id === speakingMessageId)
+      ? speakingMessageId
+      : null
+  }, [speakingMessageId, messages])
+
   const showFollowUps =
     Boolean(
       lastMessage && lastMessage.role === 'assistant' && !lastMessage.error,
@@ -777,6 +851,7 @@ export function WorkspacePage() {
             onRemoveAttachment={handleRemoveAttachment}
             imageMode={imageMode}
             onToggleImageMode={() => setImageMode((v) => !v)}
+            voiceLanguageCode={voiceLanguageCode}
             context={context}
             onEnvironmentChange={(v) => updateContextField('environment', v)}
             onSpecialistChange={(v) => updateContextField('specialist', v)}
@@ -826,6 +901,8 @@ export function WorkspacePage() {
                   key={message.id}
                   message={message}
                   prompt={precedingUserPrompt}
+                  isSpeaking={activeSpeakingMessageId === message.id}
+                  onToggleSpeak={() => handleToggleSpeak(message)}
                   onRetry={
                     message.error ? () => handleRetryError(index) : undefined
                   }
@@ -906,6 +983,7 @@ export function WorkspacePage() {
               onRemoveAttachment={handleRemoveAttachment}
               imageMode={imageMode}
               onToggleImageMode={() => setImageMode((v) => !v)}
+              voiceLanguageCode={voiceLanguageCode}
               context={context}
               onEnvironmentChange={(v) => updateContextField('environment', v)}
               onSpecialistChange={(v) => updateContextField('specialist', v)}
@@ -1109,12 +1187,16 @@ function UserMessageTurn({
 function AssistantMessageCard({
   message,
   prompt,
+  isSpeaking,
+  onToggleSpeak,
   onRetry,
   followUps,
   onFollowUp,
 }: {
   message: ChatMessage
   prompt: string
+  isSpeaking: boolean
+  onToggleSpeak: () => void
   onRetry?: () => void
   followUps?: string[]
   onFollowUp?: (prompt: string) => void
@@ -1301,12 +1383,43 @@ function AssistantMessageCard({
             className="space-y-3 border-t border-border/70 pt-4"
           >
             <div className="flex flex-wrap items-center gap-2">
+              <ActionTooltip
+                label={isSpeaking ? 'Stop listening' : 'Listen'}
+                side="top"
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onToggleSpeak}
+                  title={isSpeaking ? 'Stop listening' : 'Listen'}
+                  aria-label={isSpeaking ? 'Stop listening' : 'Listen'}
+                  aria-pressed={isSpeaking}
+                  className={cn(
+                    'min-h-[38px] rounded-lg px-2.5 text-xs sm:min-h-7 sm:h-7',
+                    isSpeaking
+                      ? 'border-gold/55 bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
+                      : undefined,
+                  )}
+                >
+                  {isSpeaking ? (
+                    <>
+                      <VolumeX className="size-3.5 text-gold-strong" /> Stop
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="size-3.5" /> Listen
+                    </>
+                  )}
+                </Button>
+              </ActionTooltip>
+
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => void handleCopy()}
-                className="h-7 rounded-lg px-2.5 text-xs"
+                className="min-h-[38px] rounded-lg px-2.5 text-xs sm:min-h-7 sm:h-7"
               >
                 {copied ? (
                   <>
@@ -1418,6 +1531,7 @@ function WorkspaceComposer({
   onRemoveAttachment,
   imageMode,
   onToggleImageMode,
+  voiceLanguageCode,
   context,
   onEnvironmentChange,
   onSpecialistChange,
@@ -1437,6 +1551,7 @@ function WorkspaceComposer({
   onRemoveAttachment: (id: string) => void
   imageMode: boolean
   onToggleImageMode: () => void
+  voiceLanguageCode: SupportedLanguageCode
   context: WorkspaceContextSnapshot
   onEnvironmentChange: (value: string) => void
   onSpecialistChange: (value: string) => void
@@ -1448,8 +1563,131 @@ function WorkspaceComposer({
   const [toolsOpen, setToolsOpen] = useState(false)
   const [toolsView, setToolsView] = useState<'menu' | 'context'>('menu')
   const [isDragging, setIsDragging] = useState(false)
+  const [isListening, setIsListening] = useState(false)
+  const [interimTranscript, setInterimTranscript] = useState('')
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null)
+  const draftRef = useRef(draft)
+
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+
+  const stopVoiceInput = useCallback(() => {
+    const active = recognitionRef.current
+    recognitionRef.current = null
+    if (active) {
+      active.onstart = null
+      active.onresult = null
+      active.onerror = null
+      active.onend = null
+      try {
+        active.stop()
+      } catch {
+        try {
+          active.abort()
+        } catch {
+          // Ignore stop/abort errors when already stopped
+        }
+      }
+    }
+    setIsListening(false)
+    setInterimTranscript('')
+  }, [])
+
+  // Release microphone access immediately on unmount
+  useEffect(() => {
+    return () => {
+      stopVoiceInput()
+    }
+  }, [stopVoiceInput])
+
+  const handleToggleVoiceInput = () => {
+    if (isListening) {
+      stopVoiceInput()
+      return
+    }
+
+    setVoiceNotice(null)
+    const SpeechRecognitionCtor = getSpeechRecognitionConstructor()
+    if (!SpeechRecognitionCtor) {
+      const msg =
+        'Voice input is not supported in this browser. Try Chrome, Edge or Safari on a supported device.'
+      setVoiceNotice(msg)
+      toast.error(msg)
+      return
+    }
+
+    try {
+      const recognition = new SpeechRecognitionCtor()
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.lang = resolveVoiceLocale(voiceLanguageCode)
+
+      recognition.onstart = () => {
+        setIsListening(true)
+        setVoiceNotice(null)
+      }
+
+      recognition.onresult = (event) => {
+        let finalChunk = ''
+        let interimChunk = ''
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i]
+          const transcript = res?.[0]?.transcript ?? ''
+          if (res?.isFinal) {
+            finalChunk += transcript
+          } else {
+            interimChunk += transcript
+          }
+        }
+
+        if (finalChunk.trim()) {
+          const nextDraft = appendTranscriptToDraft(
+            draftRef.current,
+            finalChunk,
+          )
+          draftRef.current = nextDraft
+          onDraftChange(nextDraft)
+        }
+        setInterimTranscript(interimChunk.trim())
+      }
+
+      recognition.onerror = (event) => {
+        const message = formatSpeechErrorMessage(event.error)
+        stopVoiceInput()
+        if (message) {
+          setVoiceNotice(message)
+          toast.error(message)
+        }
+      }
+
+      recognition.onend = () => {
+        recognitionRef.current = null
+        setIsListening(false)
+        setInterimTranscript('')
+      }
+
+      recognitionRef.current = recognition
+      recognition.start()
+      setIsListening(true)
+    } catch {
+      stopVoiceInput()
+      const msg =
+        'Voice input could not start. Check your microphone permissions and try again.'
+      setVoiceNotice(msg)
+      toast.error(msg)
+    }
+  }
+
+  const handleFormSubmit = () => {
+    if (isListening) {
+      stopVoiceInput()
+    }
+    onSubmit()
+  }
 
   useEffect(() => {
     const el = textareaRef.current
@@ -1773,11 +2011,44 @@ function WorkspaceComposer({
     </Popover>
   )
 
+  const voiceButton = (
+    <ActionTooltip
+      label={isListening ? 'Stop voice input' : 'Voice input'}
+      side="top"
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        disabled={disabled}
+        onClick={handleToggleVoiceInput}
+        title={isListening ? 'Stop voice input' : 'Voice input'}
+        aria-label={isListening ? 'Stop voice input' : 'Voice input'}
+        aria-pressed={isListening}
+        className={cn(
+          'relative shrink-0 rounded-xl border transition-colors',
+          compact
+            ? 'min-h-[38px] min-w-[38px] sm:min-h-8 sm:min-w-8 sm:size-8'
+            : 'min-h-[40px] min-w-[40px] sm:min-h-8 sm:min-w-8 sm:size-8',
+          isListening
+            ? 'border-gold bg-gold-soft text-gold-foreground hover:bg-gold-soft/90'
+            : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
+        )}
+      >
+        {isListening ? (
+          <Square className="size-3.5 fill-current text-gold-strong" aria-hidden="true" />
+        ) : (
+          <Mic className="size-4" aria-hidden="true" />
+        )}
+      </Button>
+    </ActionTooltip>
+  )
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        onSubmit()
+        handleFormSubmit()
       }}
       onDragOver={(e) => {
         e.preventDefault()
@@ -1895,6 +2166,51 @@ function WorkspaceComposer({
         </div>
       ) : null}
 
+      {/* Active voice dictation status or fallback notice */}
+      {isListening ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-gold/45 bg-gold-soft/55 px-2.5 py-1 text-xs text-gold-foreground"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className="relative flex size-2 shrink-0"
+              aria-hidden="true"
+            >
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-gold-strong opacity-75 motion-reduce:animate-none" />
+              <span className="relative inline-flex size-2 rounded-full bg-gold-strong" />
+            </span>
+            <span className="truncate">
+              Listening ({getVoiceLanguageName(voiceLanguageCode)})
+              {interimTranscript ? `: “${interimTranscript}”` : '…'}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={stopVoiceInput}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[0.7rem] font-semibold text-foreground hover:bg-background/70"
+          >
+            Stop
+          </button>
+        </div>
+      ) : voiceNotice ? (
+        <div
+          role="status"
+          className="mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-border/75 bg-muted/45 px-2.5 py-1 text-xs text-muted-foreground"
+        >
+          <span className="min-w-0 flex-1">{voiceNotice}</span>
+          <button
+            type="button"
+            onClick={() => setVoiceNotice(null)}
+            aria-label="Dismiss voice notice"
+            className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      ) : null}
+
       <Label htmlFor="ws-prompt" className="sr-only">
         Your question or operational problem
       </Label>
@@ -1911,7 +2227,7 @@ function WorkspaceComposer({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
-                onSubmit()
+                handleFormSubmit()
               }
             }}
             rows={1}
@@ -1921,7 +2237,8 @@ function WorkspaceComposer({
             }
             className="min-h-[44px] max-h-36 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-1.5 py-2.5 text-base leading-snug shadow-none focus-visible:ring-0 sm:min-h-[38px] sm:py-2 sm:text-[0.94rem]"
           />
-          <div className="pb-0.5">
+          <div className="flex items-center gap-1 pb-0.5">
+            {voiceButton}
             <Button
               type="submit"
               size="icon"
@@ -1944,7 +2261,7 @@ function WorkspaceComposer({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
-                onSubmit()
+                handleFormSubmit()
               }
             }}
             rows={2}
@@ -1983,16 +2300,19 @@ function WorkspaceComposer({
               ) : null}
             </div>
 
-            <Button
-              type="submit"
-              size="sm"
-              disabled={!canSubmit}
-              aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
-              className="ml-auto min-h-[40px] shrink-0 rounded-lg bg-graphite px-3.5 text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8 sm:px-3"
-            >
-              {imageMode ? 'Generate' : 'Analyse'}
-              <ArrowUp className="size-3.5 text-gold" />
-            </Button>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {voiceButton}
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!canSubmit}
+                aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
+                className="min-h-[40px] shrink-0 rounded-lg bg-graphite px-3.5 text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8 sm:px-3"
+              >
+                {imageMode ? 'Generate' : 'Analyse'}
+                <ArrowUp className="size-3.5 text-gold" />
+              </Button>
+            </div>
           </div>
         </>
       )}

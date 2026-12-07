@@ -1006,4 +1006,158 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       ).toBeInTheDocument()
     })
   })
+
+  it('supports Voice input dictation appending to draft and Listen read-aloud toggling on assistant replies', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    saveSessions([
+      {
+        id: 'sess-voice-1',
+        title: 'Bench blast voice test',
+        createdAt: 1_700_000_001_000,
+        updatedAt: 1_700_000_001_000,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'v-u1',
+            role: 'user',
+            content: 'Check powder factor in granite',
+            timestamp: 1_700_000_001_000,
+          },
+          {
+            id: 'v-a1',
+            role: 'assistant',
+            content: '## Blast Guidance\n\nTarget **0.65 kg/m3** for granite.',
+            timestamp: 1_700_000_001_100,
+          },
+        ],
+      },
+    ])
+    window.sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, 'sess-voice-1')
+
+    // Mock SpeechSynthesis & SpeechSynthesisUtterance
+    const speakMock = vi.fn()
+    const cancelMock = vi.fn()
+    const getVoicesMock = vi.fn().mockReturnValue([
+      { lang: 'en-US', name: 'English US' },
+    ])
+    Object.defineProperty(window, 'speechSynthesis', {
+      value: {
+        speak: speakMock,
+        cancel: cancelMock,
+        getVoices: getVoicesMock,
+      },
+      configurable: true,
+    })
+
+    class MockUtterance {
+      text: string
+      lang = ''
+      rate = 1
+      voice: SpeechSynthesisVoice | null = null
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor(text: string) {
+        this.text = text
+      }
+    }
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance)
+
+    // Mock SpeechRecognition
+    let activeRecognition: {
+      lang: string
+      onstart: (() => void) | null
+      onresult: ((e: unknown) => void) | null
+      onend: (() => void) | null
+      stop: ReturnType<typeof vi.fn>
+    } | null = null
+
+    class MockSpeechRecognition {
+      lang = ''
+      continuous = false
+      interimResults = false
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onresult: ((e: unknown) => void) | null = null
+      onerror: ((e: unknown) => void) | null = null
+      stop = vi.fn(() => {
+        this.onend?.()
+      })
+      abort = vi.fn()
+      start = vi.fn(() => {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        activeRecognition = this
+        this.onstart?.()
+      })
+    }
+    Object.defineProperty(window, 'SpeechRecognition', {
+      value: MockSpeechRecognition,
+      configurable: true,
+    })
+
+    renderApp('/app/workspace')
+
+    await waitFor(() => {
+      expect(screen.getByText('Blast Guidance')).toBeInTheDocument()
+    })
+
+    // Type initial draft, then dictate via Voice input and verify text appends without overwriting
+    const promptBox = screen.getByPlaceholderText('Ask MINEIQ')
+    await user.type(promptBox, 'Check burden')
+
+    const micBtn = screen.getByRole('button', { name: 'Voice input' })
+    expect(micBtn).toHaveAttribute('title', 'Voice input')
+    await user.click(micBtn)
+
+    expect(activeRecognition).not.toBeNull()
+    expect(activeRecognition!.lang).toBe('en-US')
+    expect(screen.getByText(/Listening \(English\)/i)).toBeInTheDocument()
+
+    // Simulate a final speech recognition result
+    activeRecognition!.onresult?.({
+      resultIndex: 0,
+      results: [
+        Object.assign([{ transcript: 'and spacing for 102 mm holes', confidence: 0.96 }], {
+          isFinal: true,
+          length: 1,
+        }),
+      ],
+    })
+
+    await waitFor(() => {
+      expect(promptBox).toHaveValue(
+        'Check burden and spacing for 102 mm holes',
+      )
+    })
+
+    // Stop voice input and verify microphone session is released cleanly
+    const stopMicBtn = screen.getByRole('button', { name: 'Stop voice input' })
+    await user.click(stopMicBtn)
+    expect(activeRecognition!.stop).toHaveBeenCalledTimes(1)
+
+    // Test Read Aloud Listen / Stop listening toggle under assistant reply
+    const listenBtn = screen.getByRole('button', { name: 'Listen' })
+    expect(listenBtn).toHaveAttribute('title', 'Listen')
+    await user.click(listenBtn)
+
+    expect(speakMock).toHaveBeenCalledTimes(1)
+    const spokenUtterance = speakMock.mock.calls[0][0] as MockUtterance
+    expect(spokenUtterance.lang).toBe('en-US')
+    expect(spokenUtterance.text).toBe(
+      'Blast Guidance. Target 0.65 kg/m3 for granite.',
+    )
+
+    const stopListenBtn = screen.getByRole('button', {
+      name: 'Stop listening',
+    })
+    expect(stopListenBtn).toHaveAttribute('aria-pressed', 'true')
+    await user.click(stopListenBtn)
+    expect(cancelMock).toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Listen' })).toBeInTheDocument()
+
+    vi.unstubAllGlobals()
+    delete (window as unknown as Record<string, unknown>).SpeechRecognition
+  })
 })
