@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  SquarePen,
   ThumbsDown,
   ThumbsUp,
   Volume2,
@@ -57,7 +58,12 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
-import { ENVIRONMENTS } from '@/config/environments'
+import {
+  WORKSPACE_ENVIRONMENTS,
+  getWorkspaceEnvironmentConfig,
+  normalizeWorkspaceEnvironment,
+  type DedicatedEnvironmentKey,
+} from '@/config/workspace-environments'
 import { SPECIALISTS } from '@/config/specialists'
 import { SAMPLE_PROJECTS } from '@/fixtures'
 import { logActivity } from '@/lib/activity'
@@ -125,6 +131,7 @@ import {
   generateSessionTitle,
   loadSessions,
   setActiveWorkspaceSessionId,
+  startNewWorkspaceChat,
   upsertWorkspaceSession,
   useWorkspaceSessions,
   type ChatMessage,
@@ -136,12 +143,18 @@ import {
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/app/workspace')({
-  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
-    q:
-      typeof search.q === 'string' && search.q.trim()
-        ? search.q.slice(0, 4000)
-        : undefined,
-  }),
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { q?: string; env?: DedicatedEnvironmentKey } => {
+    const normalizedEnv = normalizeWorkspaceEnvironment(search.env)
+    return {
+      q:
+        typeof search.q === 'string' && search.q.trim()
+          ? search.q.slice(0, 4000)
+          : undefined,
+      env: normalizedEnv === 'general' ? undefined : normalizedEnv,
+    }
+  },
   head: () => ({ meta: [{ title: 'Intelligence Workspace | MINEIQ' }] }),
   component: WorkspacePage,
 })
@@ -167,8 +180,20 @@ function formatLabel(value: string): string {
   return value.replace(/\s*&\s*/g, ' and ')
 }
 
+function EnvironmentModeIcon({
+  envKey,
+  className,
+}: {
+  envKey: DedicatedEnvironmentKey
+  className?: string
+}) {
+  const config = WORKSPACE_ENVIRONMENTS.find((e) => e.key === envKey)
+  if (!config) return null
+  return <config.icon className={className} aria-hidden="true" />
+}
+
 export function WorkspacePage() {
-  const { q } = Route.useSearch()
+  const { q, env: envParam } = Route.useSearch()
   const navigate = useNavigate({ from: '/app/workspace' })
 
   const { sessions, activeSessionId, newChatCount } = useWorkspaceSessions()
@@ -215,7 +240,20 @@ export function WorkspacePage() {
     attachmentsRef.current = attachments
   }, [attachments])
 
-  const context = activeSession ? activeSession.context : draftContext
+  const rawContext = activeSession ? activeSession.context : draftContext
+  const activeEnvironment = activeSession
+    ? normalizeWorkspaceEnvironment(activeSession.context.environment)
+    : envParam
+      ? envParam
+      : normalizeWorkspaceEnvironment(draftContext.environment)
+  const activeEnvConfig = getWorkspaceEnvironmentConfig(activeEnvironment)
+  const context = useMemo<WorkspaceContextSnapshot>(
+    () => ({
+      ...rawContext,
+      environment: activeEnvironment,
+    }),
+    [rawContext, activeEnvironment],
+  )
   const isAnalysing =
     pendingSessionId !== null && pendingSessionId === activeSession?.id
 
@@ -389,7 +427,14 @@ export function WorkspacePage() {
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
 
       const now = Date.now()
-      const effectiveContext = options?.overrideContext ?? context
+      const rawEffectiveContext = options?.overrideContext ?? context
+      const effectiveEnvironment = normalizeWorkspaceEnvironment(
+        rawEffectiveContext.environment,
+      )
+      const effectiveContext: WorkspaceContextSnapshot = {
+        ...rawEffectiveContext,
+        environment: effectiveEnvironment,
+      }
       const existingSessions = loadSessions()
 
       let targetSession: ConversationSession
@@ -501,9 +546,7 @@ export function WorkspacePage() {
       const missing = jurisdiction
         ? intake.missing.filter((m) => !m.startsWith('Project country'))
         : intake.missing
-      const envName = ENVIRONMENTS.find(
-        (e) => e.id === effectiveContext.environment,
-      )?.shortName
+      const envLabel = getWorkspaceEnvironmentConfig(effectiveEnvironment)?.name
       const specialistName = intake.primary
         ? formatLabel(intake.primary.specialist.name)
         : undefined
@@ -513,9 +556,11 @@ export function WorkspacePage() {
         title: text.length > 70 ? `${text.slice(0, 70)}…` : text,
         detail: shouldGenerateImage
           ? 'Generated engineering visual'
-          : specialistName
-            ? `Routed to ${specialistName}`
-            : 'Intelligence Workspace synthesis',
+          : envLabel
+            ? `${envLabel} synthesis`
+            : specialistName
+              ? `Routed to ${specialistName}`
+              : 'Intelligence Workspace synthesis',
         to: '/app/workspace',
       })
 
@@ -538,7 +583,7 @@ export function WorkspacePage() {
               turnAttachments.length > 0
                 ? turnAttachments.map(toAttachmentPayload)
                 : undefined,
-            environment: envName || 'Central Intelligence Workspace',
+            environment: effectiveEnvironment,
             specialist: specialistName || 'Automatic Specialist Routing',
             jurisdiction: jurisdiction || undefined,
             commodity:
@@ -678,7 +723,10 @@ export function WorkspacePage() {
     if (!q || handledUrlQueryRef.current === q) return
     handledUrlQueryRef.current = q
     void sendMessageRef.current(q, { startNewSession: true })
-    void navigate({ search: { q: undefined }, replace: true })
+    void navigate({
+      search: (prev) => ({ ...prev, q: undefined }),
+      replace: true,
+    })
   }, [q, navigate])
 
   const handleSubmit = () => {
@@ -735,11 +783,24 @@ export function WorkspacePage() {
     })
   }
 
+  const handleReturnToGeneralChat = () => {
+    startNewWorkspaceChat()
+    setDraftContext((prev) => ({ ...prev, environment: 'general' }))
+    void navigate({
+      to: '/app/workspace',
+      search: { q: undefined, env: undefined },
+    })
+  }
+
   const updateContextField = <K extends keyof WorkspaceContextSnapshot>(
     key: K,
     value: WorkspaceContextSnapshot[K],
   ) => {
-    const next = { ...context, [key]: value }
+    const normalizedValue =
+      key === 'environment'
+        ? (normalizeWorkspaceEnvironment(value) as WorkspaceContextSnapshot[K])
+        : value
+    const next = { ...context, [key]: normalizedValue }
     if (activeSession) {
       upsertWorkspaceSession({
         ...activeSession,
@@ -747,17 +808,37 @@ export function WorkspacePage() {
       })
     } else {
       setDraftContext(next)
+      if (key === 'environment') {
+        const envKey = normalizeWorkspaceEnvironment(normalizedValue)
+        void navigate({
+          to: '/app/workspace',
+          search: {
+            q: undefined,
+            env: envKey === 'general' ? undefined : envKey,
+          },
+          replace: true,
+        })
+      }
     }
   }
 
   const resetContext = () => {
+    const resetTarget: WorkspaceContextSnapshot = {
+      ...DEFAULT_WORKSPACE_CONTEXT,
+      environment: 'general',
+    }
     if (activeSession) {
       upsertWorkspaceSession({
         ...activeSession,
-        context: DEFAULT_WORKSPACE_CONTEXT,
+        context: resetTarget,
       })
     } else {
-      setDraftContext(DEFAULT_WORKSPACE_CONTEXT)
+      setDraftContext(resetTarget)
+      void navigate({
+        to: '/app/workspace',
+        search: { q: undefined, env: undefined },
+        replace: true,
+      })
     }
   }
 
@@ -973,19 +1054,50 @@ export function WorkspacePage() {
           : 'min-h-[calc(100dvh-6.5rem)] justify-center',
       )}
     >
-      {/* Clean personalized welcome state OR chronological multi-turn thread */}
+      {/* Clean personalized welcome state OR environment workspace OR chronological multi-turn thread */}
       {!hasMessages ? (
-        <div className="flex min-w-0 flex-col gap-6 py-6 sm:gap-7 sm:py-12">
-          <div className="space-y-2 px-1 text-center">
-            <h1 className="text-2xl font-medium tracking-tight text-foreground sm:text-[2.25rem] sm:leading-tight">
-              {greeting.heading}
-            </h1>
-            {greeting.subtitle ? (
-              <p className="mx-auto max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
-                {greeting.subtitle}
+        <div className="flex min-w-0 flex-col gap-5 py-5 sm:gap-6 sm:py-10">
+          {activeEnvConfig ? (
+            <div className="space-y-2.5 px-0.5 text-center">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span
+                  data-testid="active-environment-badge"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-gold/45 bg-gold-soft/75 px-3 py-1 text-xs font-medium text-gold-foreground"
+                >
+                  <EnvironmentModeIcon
+                    envKey={activeEnvConfig.key}
+                    className="size-3.5 text-gold-strong"
+                  />
+                  <span>{activeEnvConfig.name}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleReturnToGeneralChat}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                >
+                  <SquarePen
+                    className="size-3 text-gold-strong"
+                    aria-hidden="true"
+                  />
+                  <span>New chat</span>
+                </button>
+              </div>
+              <p className="mx-auto max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+                {activeEnvConfig.purpose}
               </p>
-            ) : null}
-          </div>
+            </div>
+          ) : (
+            <div className="space-y-2 px-1 text-center">
+              <h1 className="text-2xl font-medium tracking-tight text-foreground sm:text-[2.25rem] sm:leading-tight">
+                {greeting.heading}
+              </h1>
+              {greeting.subtitle ? (
+                <p className="mx-auto max-w-lg text-sm leading-relaxed text-muted-foreground sm:text-[0.95rem]">
+                  {greeting.subtitle}
+                </p>
+              ) : null}
+            </div>
+          )}
 
           <WorkspaceComposer
             draft={draft}
@@ -1009,12 +1121,71 @@ export function WorkspacePage() {
             placeholder={
               imageMode
                 ? 'Describe the mining schematic, cross-section or engineering visual to generate…'
-                : 'Ask MINEIQ'
+                : (activeEnvConfig?.placeholder ?? 'Ask MINEIQ')
             }
           />
+
+          {activeEnvConfig ? (
+            <section
+              aria-label={`${activeEnvConfig.name} starter prompts`}
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            >
+              {activeEnvConfig.starters.map((starter) => (
+                <button
+                  key={starter.id}
+                  type="button"
+                  disabled={isAnalysing}
+                  onClick={() => void sendMessage(starter.prompt)}
+                  className="group flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/80 bg-card/90 p-3.5 text-left transition-colors hover:border-gold/60 hover:bg-card focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 motion-reduce:transition-none"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-semibold leading-snug text-foreground">
+                        {starter.title}
+                      </span>
+                      <CornerDownLeft
+                        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-gold-strong motion-reduce:transition-none"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <p className="text-[0.74rem] leading-relaxed text-muted-foreground">
+                      {starter.summary}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </section>
+          ) : null}
         </div>
       ) : (
         <>
+          {/* Compact active environment mode strip when inside a dedicated environment thread */}
+          {activeEnvConfig ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+              <span
+                data-testid="active-environment-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-gold/45 bg-gold-soft/75 px-2.5 py-0.5 text-xs font-medium text-gold-foreground"
+              >
+                <EnvironmentModeIcon
+                  envKey={activeEnvConfig.key}
+                  className="size-3.5 text-gold-strong"
+                />
+                <span>{activeEnvConfig.name}</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleReturnToGeneralChat}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-border/80 bg-card px-2.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+              >
+                <SquarePen
+                  className="size-3 text-gold-strong"
+                  aria-hidden="true"
+                />
+                <span>New chat</span>
+              </button>
+            </div>
+          ) : null}
+
           {/* Chronological multi-turn scrollable thread */}
           <div
             ref={threadRef}
@@ -1153,7 +1324,7 @@ export function WorkspacePage() {
               placeholder={
                 imageMode
                   ? 'Describe the diagram or visual to generate for this conversation…'
-                  : 'Ask MINEIQ'
+                  : (activeEnvConfig?.placeholder ?? 'Ask MINEIQ')
               }
             />
           </div>
@@ -2065,17 +2236,6 @@ function WorkspaceComposer({
   const activeBadges = useMemo(() => {
     const badges: { id: string; label: string; title: string }[] = []
 
-    if (context.environment !== 'auto') {
-      const env = ENVIRONMENTS.find((e) => e.id === context.environment)
-      if (env) {
-        badges.push({
-          id: 'env',
-          label: env.shortName,
-          title: `Environment: ${env.name}`,
-        })
-      }
-    }
-
     if (context.specialist !== 'auto') {
       const spec = SPECIALISTS.find((s) => s.id === context.specialist)
       if (spec) {
@@ -2268,14 +2428,14 @@ function WorkspaceComposer({
                 </Label>
                 <select
                   id="ws-env"
-                  value={context.environment}
+                  value={normalizeWorkspaceEnvironment(context.environment)}
                   onChange={(e) => onEnvironmentChange(e.target.value)}
                   className={selectClass}
                 >
-                  <option value="auto">Automatic</option>
-                  {ENVIRONMENTS.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.shortName}
+                  <option value="general">General workspace</option>
+                  {WORKSPACE_ENVIRONMENTS.map((e) => (
+                    <option key={e.key} value={e.key}>
+                      {e.name}
                     </option>
                   ))}
                 </select>

@@ -28,12 +28,14 @@ import {
 } from '@/components/ui/sheet'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ENVIRONMENTS } from '@/config/environments'
+import { getWorkspaceEnvironmentConfig } from '@/config/workspace-environments'
 import {
   loadAuthSession,
   refreshSessionIfNeeded,
   sanitizeRedirectPath,
   useAuth,
 } from '@/lib/auth'
+import { useWorkspaceSessions } from '@/lib/workspace-sessions'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/app')({
@@ -59,6 +61,7 @@ export function AppLayout() {
   const searchStr = useRouterState({ select: (s) => s.location.searchStr })
   const navigate = useNavigate()
   const { isAuthenticated, ready } = useAuth()
+  const { sessions, activeSessionId } = useWorkspaceSessions()
 
   const safeTarget = sanitizeRedirectPath(`${pathname}${searchStr || ''}`)
 
@@ -127,10 +130,20 @@ export function AppLayout() {
   }
 
   const isWorkspace = pathname.startsWith('/app/workspace')
+  const activeSession = isWorkspace
+    ? (sessions.find((s) => s.id === activeSessionId) ?? null)
+    : null
+  const workspaceEnvConfig = isWorkspace
+    ? getWorkspaceEnvironmentConfig(
+        activeSession
+          ? activeSession.context.environment
+          : new URLSearchParams(searchStr || '').get('env'),
+      )
+    : null
   const current =
     ENVIRONMENTS.find((e) => pathname.startsWith(e.to))?.name ??
     (isWorkspace
-      ? 'Intelligence Workspace'
+      ? (workspaceEnvConfig?.name ?? 'Intelligence Workspace')
       : pathname.startsWith('/app/library')
         ? 'Library'
         : pathname.startsWith('/app/roadmap')

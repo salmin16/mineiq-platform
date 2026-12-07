@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import type { EnvironmentId } from '@/config/environments'
+import { normalizeWorkspaceEnvironment } from '@/config/workspace-environments'
 import { logActivity } from '@/lib/activity'
 import { getSupabaseFunctionHeaders, SUPABASE_URL } from '@/lib/supabase'
 import { buildAdaptiveUserMemory } from '@/lib/workspace-memory'
@@ -115,7 +116,7 @@ export function EnvironmentAssistant({
         signal: controller.signal,
         body: JSON.stringify({
           prompt: enrichedPrompt,
-          environment: environmentName,
+          environment: normalizeWorkspaceEnvironment(environmentId),
           specialist,
           jurisdiction: defaultJurisdiction,
           commodity: defaultCommodity,

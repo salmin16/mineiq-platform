@@ -33,10 +33,9 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
-  ENVIRONMENTS,
-  type EnvironmentId,
-  type MineEnvironment,
-} from '@/config/environments'
+  WORKSPACE_ENVIRONMENTS,
+  normalizeWorkspaceEnvironment,
+} from '@/config/workspace-environments'
 import { getUserDisplayProfile, signOut, useAuth } from '@/lib/auth'
 import {
   buildCleanShareExcerpt,
@@ -58,19 +57,6 @@ import {
 import { isMobileSharePreferred } from '@/lib/workspace-share'
 import { cn } from '@/lib/utils'
 
-const SIDEBAR_ENV_ORDER: readonly EnvironmentId[] = [
-  'academy',
-  'engineering',
-  'consultancy',
-  'data',
-  'research',
-  'industry',
-]
-
-const ORDERED_ENVIRONMENTS: MineEnvironment[] = SIDEBAR_ENV_ORDER.map((id) =>
-  ENVIRONMENTS.find((env) => env.id === id),
-).filter((env): env is MineEnvironment => Boolean(env))
-
 export function SidebarNav({
   onNavigate,
   onCloseSidebar,
@@ -80,6 +66,7 @@ export function SidebarNav({
 }) {
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr })
   const { sessions, activeSessionId } = useWorkspaceSessions()
   const libraryAssets = useWorkspaceLibrary()
   const { user } = useAuth()
@@ -144,14 +131,20 @@ export function SidebarNav({
   const handleNewChat = () => {
     startNewWorkspaceChat()
     onNavigate?.()
-    void navigate({ to: '/app/workspace', search: { q: undefined } })
+    void navigate({
+      to: '/app/workspace',
+      search: { q: undefined, env: undefined },
+    })
   }
 
   const handleOpenRecent = (sessionId: string) => {
     if (renamingId === sessionId) return
     setActiveWorkspaceSessionId(sessionId)
     onNavigate?.()
-    void navigate({ to: '/app/workspace', search: { q: undefined } })
+    void navigate({
+      to: '/app/workspace',
+      search: { q: undefined, env: undefined },
+    })
   }
 
   const handleTogglePin = (session: ConversationSession) => {
@@ -254,6 +247,18 @@ export function SidebarNav({
     'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold'
 
   const isOnWorkspace = pathname.startsWith('/app/workspace')
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId],
+  )
+  const activeWorkspaceEnv = useMemo(() => {
+    if (!isOnWorkspace) return 'general'
+    if (activeSession) {
+      return normalizeWorkspaceEnvironment(activeSession.context.environment)
+    }
+    const params = new URLSearchParams(searchStr || '')
+    return normalizeWorkspaceEnvironment(params.get('env'))
+  }, [isOnWorkspace, activeSession, searchStr])
   const profile = user ? getUserDisplayProfile(user) : null
 
   return (
@@ -416,25 +421,36 @@ export function SidebarNav({
         >
           <div className="overflow-hidden">
             <ul className="mt-1 space-y-0.5 pb-2">
-              {ORDERED_ENVIRONMENTS.map((env) => (
-                <li key={env.id}>
-                  <Link
-                    to={env.to}
-                    onClick={onNavigate}
-                    tabIndex={environmentsOpen ? 0 : -1}
-                    className={envLinkBase}
-                    activeProps={{ className: envLinkActive }}
-                  >
-                    <env.icon
-                      className="size-4 shrink-0 text-sidebar-foreground/55 transition-colors group-hover:text-gold"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {env.shortName.replace(/\s*&\s*/g, ' and ')}
-                    </span>
-                  </Link>
-                </li>
-              ))}
+              {WORKSPACE_ENVIRONMENTS.map((env) => {
+                const isEnvActive =
+                  isOnWorkspace && activeWorkspaceEnv === env.key
+                return (
+                  <li key={env.key}>
+                    <Link
+                      to="/app/workspace"
+                      search={{ q: undefined, env: env.key }}
+                      onClick={() => {
+                        setActiveWorkspaceSessionId(null)
+                        onNavigate?.()
+                      }}
+                      tabIndex={environmentsOpen ? 0 : -1}
+                      aria-current={isEnvActive ? 'page' : undefined}
+                      className={cn(envLinkBase, isEnvActive && envLinkActive)}
+                    >
+                      <env.icon
+                        className={cn(
+                          'size-4 shrink-0 transition-colors group-hover:text-gold',
+                          isEnvActive
+                            ? 'text-gold'
+                            : 'text-sidebar-foreground/55',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{env.name}</span>
+                    </Link>
+                  </li>
+                )
+              })}
             </ul>
           </div>
         </div>

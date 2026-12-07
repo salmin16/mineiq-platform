@@ -55,6 +55,76 @@ const MAX_EXTRACTED_CHARS = 35000;
 const MAX_MEMORY_ITEMS = 4;
 const MAX_MEMORY_ITEM_CHARS = 180;
 
+type ValidEnvironment =
+  | "general"
+  | "academy"
+  | "engineering"
+  | "consultancy"
+  | "data-intelligence"
+  | "research"
+  | "industry-intelligence";
+
+const ALLOWED_ENVIRONMENTS = new Set<ValidEnvironment>([
+  "general",
+  "academy",
+  "engineering",
+  "consultancy",
+  "data-intelligence",
+  "research",
+  "industry-intelligence",
+]);
+
+interface EnvironmentStrategy {
+  label: string;
+  directive: string;
+}
+
+const ENVIRONMENT_STRATEGIES: Record<ValidEnvironment, EnvironmentStrategy> = {
+  general: {
+    label: "General Workspace",
+    directive:
+      "Respond directly and concisely to the user's mining question with structured technical headings, practical recommendations, and zero boilerplate.",
+  },
+  academy: {
+    label: "Academy",
+    directive:
+      "Operate as a mining engineering educator: explain concepts step by step, show worked SI calculations with explicit formulas, variable definitions, unit checks, common pitfalls, and a crisp study summary without generic filler.",
+  },
+  engineering: {
+    label: "Engineering",
+    directive:
+      "Operate as a senior mine design and operations engineer: prioritize quantitative design parameters, pit and underground stability checks, fleet sizing and cycle-time optimization tables, sensitivity ranges, and competent-person verification controls.",
+  },
+  consultancy: {
+    label: "Consultancy",
+    directive:
+      "Operate as a senior mining advisory consultant: structure responses for executive decision-making covering feasibility scoping, regulatory and licensing roadmaps, local-content compliance, risk registers, capital staging trade-offs, and clear separation between preliminary advisory framing and statutory sign-off.",
+  },
+  "data-intelligence": {
+    label: "Data Intelligence",
+    directive:
+      "Operate as a mining data and reconciliation specialist: focus on assay and production spreadsheet reconciliation, grade-tonnage sensitivity, cost-per-tonne diagnostics, data-quality checks, variance drivers, and statistical anomaly flags using compact Markdown tables.",
+  },
+  research: {
+    label: "Research",
+    directive:
+      "Operate as a principal mining research analyst: deliver rigorous technical methodology comparisons, mineral processing and tailings recovery evaluations, structured trade-off matrices, explicit assumptions, and transparent evidence boundaries without fabricating citations.",
+  },
+  "industry-intelligence": {
+    label: "Industry Intelligence",
+    directive:
+      "Operate as a strategic mining sector analyst: cover commodity value-chain dynamics, Tanzanian and regional East African mining developments, infrastructure and policy drivers, and project benchmarking while clearly flagging metrics that require live market verification.",
+  },
+};
+
+function validateEnvironment(raw: unknown): ValidEnvironment {
+  if (typeof raw !== "string") return "general";
+  const normalized = raw.trim().toLowerCase();
+  return ALLOWED_ENVIRONMENTS.has(normalized as ValidEnvironment)
+    ? (normalized as ValidEnvironment)
+    : "general";
+}
+
 function cleanMemoryString(value: unknown, maxLen: number): string {
   if (typeof value !== "string") return "";
   return value.replace(/\s+/g, " ").trim().slice(0, maxLen);
@@ -108,28 +178,35 @@ function buildAdaptiveMemoryBlock(rawMemory: unknown): string {
 }
 
 function buildSystemPrompt(payload: {
-  environment?: string;
-  specialist?: string;
-  jurisdiction?: string;
-  commodity?: string;
-  miningMethod?: string;
-  units?: "SI" | "Imperial";
-  experienceLevel?: string;
-  queryType?: string;
+  environment?: unknown;
+  specialist?: unknown;
+  jurisdiction?: unknown;
+  commodity?: unknown;
+  miningMethod?: unknown;
+  units?: unknown;
+  experienceLevel?: unknown;
+  queryType?: unknown;
   edseRequired?: boolean;
   safetyCritical?: boolean;
-  missingEvidence?: string[];
+  missingEvidence?: unknown;
   mode?: "text" | "image";
   userMemory?: UserMemoryInput;
 }) {
-  const env = payload.environment || "Central Intelligence Workspace";
-  const specialist = payload.specialist || "Automatic Specialist Routing";
-  const units = payload.units || "SI";
-  const experience = payload.experienceLevel || "Intermediate";
+  const validatedEnv = validateEnvironment(payload.environment);
+  const envStrategy = ENVIRONMENT_STRATEGIES[validatedEnv];
+  const specialist =
+    cleanMemoryString(payload.specialist, 80) || "Automatic Specialist Routing";
+  const units = payload.units === "Imperial" ? "Imperial" : "SI";
+  const experience =
+    cleanMemoryString(payload.experienceLevel, 40) || "Intermediate";
+  const jurisdiction = cleanMemoryString(payload.jurisdiction, 80);
+  const commodity = cleanMemoryString(payload.commodity, 60);
+  const miningMethod = cleanMemoryString(payload.miningMethod, 60);
+  const queryType = cleanMemoryString(payload.queryType, 60);
 
   const extraContext: string[] = [];
-  if (payload.queryType) {
-    extraContext.push(`Query Classification: ${payload.queryType}`);
+  if (queryType) {
+    extraContext.push(`Query Classification: ${queryType}`);
   }
   if (payload.edseRequired) {
     extraContext.push(
@@ -142,9 +219,13 @@ function buildSystemPrompt(payload: {
     );
   }
   if (Array.isArray(payload.missingEvidence) && payload.missingEvidence.length > 0) {
-    extraContext.push(
-      `Potentially Missing Site Inputs: ${payload.missingEvidence.slice(0, 6).join("; ")}`,
-    );
+    const safeMissing = payload.missingEvidence
+      .map((item) => cleanMemoryString(item, 100))
+      .filter(Boolean)
+      .slice(0, 6);
+    if (safeMissing.length > 0) {
+      extraContext.push(`Potentially Missing Site Inputs: ${safeMissing.join("; ")}`);
+    }
   }
   if (payload.mode === "image") {
     extraContext.push(
@@ -156,13 +237,14 @@ function buildSystemPrompt(payload: {
 
   return `
 You are MINEIQ — The Complete Mining Intelligence Ecosystem (Learn. Analyse. Engineer. Solve. Innovate).
-Active Environment: ${env}
+Active Environment: ${envStrategy.label} (${validatedEnv})
+Environment Strategy: ${envStrategy.directive}
 Specialist Focus: ${specialist}
 Target Depth / Experience Level: ${experience}
 Measurement Units: ${units} (do not silently mix units).
-Project Jurisdiction: ${payload.jurisdiction || "Not specified — ask if regulatory and licensing rules materially affect the answer; never assume user location is the project jurisdiction."}
-Commodity: ${payload.commodity || "Not specified"}
-Mining Method: ${payload.miningMethod || "Not specified"}
+Project Jurisdiction: ${jurisdiction || "Not specified — ask if regulatory and licensing rules materially affect the answer; never assume user location is the project jurisdiction."}
+Commodity: ${commodity || "Not specified"}
+Mining Method: ${miningMethod || "Not specified"}
 ${extraContext.length > 0 ? extraContext.join("\n") : ""}${memoryBlock}
 
 Non-negotiable rules:
@@ -170,7 +252,7 @@ Non-negotiable rules:
 2. Never assume a single country's laws apply unless stated for the project jurisdiction.
 3. For operational or engineering problems, apply EDSE: state problem definition, known evidence, missing critical inputs, root-cause hypotheses (Confirmed, Probable, Possible, Ruled out, or Unsupported), practical options with trade-offs, and safety and compliance notes.
 4. For high-risk engineering topics (blasting, ground support, hoisting, ventilation, tailings, and hazardous chemicals), require qualified professional review and site-specific verification before operational execution.
-5. Keep tone clear, structured, and practical. Match the user's language (such as Swahili or English) and conversational tone naturally without sacrificing engineering rigour. Use "and" rather than "&" in English headings and prose. Maintain continuity with prior conversation turns when conversation history is provided, and carefully analyse attached documents, spreadsheets, PDFs, or images when supplied.
+5. Keep tone clear, structured, direct, and practical — avoid unwanted boilerplate or repetitive introductions. Match the user's language (such as Swahili or English) and conversational tone naturally without sacrificing engineering rigour. Use "and" rather than "&" in English headings and prose. Maintain continuity with prior conversation turns when conversation history is provided, and carefully analyse attached documents, spreadsheets, PDFs, or images when supplied.
 6. At the very end of your response, append exactly one machine-readable tag containing a valid JSON array of 3 concise, high-value follow-up questions tailored specifically to this discussion and written in the user's active language (each under 120 characters, no markdown code fences, nothing after the closing tag):
 <mineiq_followups>["Follow-up 1", "Follow-up 2", "Follow-up 3"]</mineiq_followups>
 `.trim();

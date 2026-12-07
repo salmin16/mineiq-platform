@@ -1464,4 +1464,115 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       }),
     ).toBeInTheDocument()
   })
+
+  it('switches cleanly into dedicated Environment workspace modes with 3 tailored starters, sends allowlisted environment key and restores persisted environment from Recents', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            reply: '## Worked Blast Calculation\n\nBurden is 2.8 m and spacing is 3.4 m.',
+            followUps: [
+              'Show powder factor sensitivity across granite densities',
+              'List stemming length verification checks',
+              'Compare ANFO and emulsion charge weight',
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    )
+
+    renderApp('/app/workspace')
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Welcome back, Eng. Mwenesi' }),
+      ).toBeInTheDocument()
+    })
+
+    // Expand Environments in sidebar and select Academy
+    const sidebar = screen.getByLabelText('Workspace sidebar')
+    await user.click(within(sidebar).getByRole('button', { name: /Environments/i }))
+    await user.click(within(sidebar).getByRole('link', { name: 'Academy' }))
+
+    // Zero-duplication Academy canvas: active mode badge, single-line purpose, 3 tailored starters, no general greeting
+    expect(await screen.findByTestId('active-environment-badge')).toHaveTextContent(
+      'Academy',
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Welcome back, Eng. Mwenesi' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Step-by-step mining concepts, worked engineering calculations/i),
+    ).toBeInTheDocument()
+
+    const academyStarters = screen.getByLabelText('Academy starter prompts')
+    expect(within(academyStarters).getAllByRole('button')).toHaveLength(3)
+
+    // Click an Academy starter card -> sends canonical allowlisted 'academy' environment key
+    await user.click(
+      within(academyStarters).getByRole('button', {
+        name: /Worked drill and blast calculation/i,
+      }),
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Worked Blast Calculation')).toBeInTheDocument()
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(firstBody.environment).toBe('academy')
+
+    // Verify persisted session in localStorage stores 'academy'
+    const storedRaw = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
+    expect(storedRaw).toBeTruthy()
+    const storedSessions = JSON.parse(storedRaw!) as Array<{
+      id: string
+      title: string
+      context: { environment: string }
+    }>
+    expect(storedSessions[0].context.environment).toBe('academy')
+    const academySessionTitle = storedSessions[0].title
+
+    // One-click return to general New chat clears active environment mode
+    await user.click(
+      within(screen.getByRole('main')).getByRole('button', {
+        name: /^New chat$/i,
+      }),
+    )
+    await waitFor(() => {
+      expect(screen.queryByTestId('active-environment-badge')).not.toBeInTheDocument()
+    })
+
+    // Switch to Data Intelligence and confirm distinct starters
+    await user.click(
+      within(sidebar).getByRole('link', { name: 'Data Intelligence' }),
+    )
+    expect(await screen.findByTestId('active-environment-badge')).toHaveTextContent(
+      'Data Intelligence',
+    )
+    const dataStarters = screen.getByLabelText(
+      'Data Intelligence starter prompts',
+    )
+    expect(within(dataStarters).getAllByRole('button')).toHaveLength(3)
+    expect(
+      within(dataStarters).getByRole('button', {
+        name: /Assay and production reconciliation/i,
+      }),
+    ).toBeInTheDocument()
+
+    // Reopen the saved Academy chat from Recents -> automatically restores Academy environment mode
+    await user.click(
+      within(sidebar).getByRole('button', {
+        name: academySessionTitle,
+      }),
+    )
+    expect(await screen.findByTestId('active-environment-badge')).toHaveTextContent(
+      'Academy',
+    )
+    expect(screen.getByText('Worked Blast Calculation')).toBeInTheDocument()
+  })
 })

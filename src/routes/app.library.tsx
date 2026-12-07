@@ -137,7 +137,10 @@ export function LibraryPage() {
     queueLibraryAssetForChat(asset.id)
     setInspecting(null)
     toast.success(`Loaded “${sanitizeAttachmentName(asset.name)}” in workspace`)
-    void navigate({ to: '/app/workspace', search: { q: undefined } })
+    void navigate({
+      to: '/app/workspace',
+      search: { q: undefined, env: undefined },
+    })
   }
 
   const handleRemove = (asset: Pick<LibraryAsset, 'id' | 'name'>) => {
