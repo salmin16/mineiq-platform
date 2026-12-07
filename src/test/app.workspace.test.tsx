@@ -1202,6 +1202,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(screen.getByRole('button', { name: 'Listen' })).toBeInTheDocument()
 
     // Verify follow-up suggestion cards are rendered ABOVE the response action bar
+    // and no duplicate standalone Share icon sits beside Copy
     const followUpsContainer = screen.getByLabelText('Follow-up suggestions')
     const actionBar = screen.getByRole('toolbar', { name: 'Response actions' })
     expect(
@@ -1209,8 +1210,8 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(
-      within(actionBar).getByRole('button', { name: 'Share' }),
-    ).toBeInTheDocument()
+      within(actionBar).queryByRole('button', { name: 'Share' }),
+    ).not.toBeInTheDocument()
 
     // Test Copy, icon-only Good/Bad response toggle (no bulky text pills), and More (...) menu
     const writeText = vi.fn().mockResolvedValue(undefined)

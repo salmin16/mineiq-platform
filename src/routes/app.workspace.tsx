@@ -1622,19 +1622,6 @@ function AssistantMessageCard({
                 </button>
               </ActionTooltip>
 
-              {/* Share */}
-              <ActionTooltip label="Share" side="top">
-                <button
-                  type="button"
-                  onClick={onShareTurn}
-                  title="Share"
-                  aria-label="Share"
-                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/65 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8 sm:min-w-8"
-                >
-                  <Share2 className="size-4" aria-hidden="true" />
-                </button>
-              </ActionTooltip>
-
               {/* Listen / Stop listening */}
               <ActionTooltip
                 label={isSpeaking ? 'Stop listening' : 'Listen'}
