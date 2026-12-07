@@ -50,6 +50,34 @@ export interface EnvironmentAssistantProps {
   defaultMiningMethod?: string
 }
 
+const ENV_ATTEMPT_TIMEOUT_MS = 60000
+const ENV_RETRY_DELAY_MS = 1000
+const ENV_BUSY_MESSAGE =
+  'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+const ENV_NETWORK_MESSAGE =
+  'Connection interrupted while reaching MINEIQ Intelligence Synthesis. Please check your connection and retry.'
+const ENV_NETWORK_ERROR_PATTERN =
+  /load\s+failed|failed\s+to\s+fetch|networkerror|network\s+request\s+failed|fetch\s+failed|internet\s+connection\s+appears\s+to\s+be\s+offline/i
+const ENV_UPSTREAM_PATTERN =
+  /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|http\s*\d{3}/i
+
+function sleepWithAbortSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  }
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export function EnvironmentAssistant({
   environmentId,
   environmentName,
@@ -89,9 +117,8 @@ export function EnvironmentAssistant({
     if (!trimmed) return
 
     abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    const timeoutId = window.setTimeout(() => controller.abort(), 25000)
+    const sessionController = new AbortController()
+    abortRef.current = sessionController
 
     setIsLoading(true)
     setError(null)
@@ -108,52 +135,116 @@ export function EnvironmentAssistant({
       sessions: loadSessions(),
     })
 
+    const requestBody = JSON.stringify({
+      prompt: enrichedPrompt,
+      environment: normalizeWorkspaceEnvironment(environmentId),
+      specialist,
+      jurisdiction: defaultJurisdiction,
+      commodity: defaultCommodity,
+      miningMethod: defaultMiningMethod,
+      units: 'SI',
+      userMemory,
+    })
+
     try {
       const headers = getSupabaseFunctionHeaders()
-
-      const res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
-          prompt: enrichedPrompt,
-          environment: normalizeWorkspaceEnvironment(environmentId),
-          specialist,
-          jurisdiction: defaultJurisdiction,
-          commodity: defaultCommodity,
-          miningMethod: defaultMiningMethod,
-          units: 'SI',
-          userMemory,
-        }),
-      })
-
-      const rawText = await res.text()
       let data: { reply?: string; error?: string; message?: string } = {}
-      try {
-        data = JSON.parse(rawText)
-      } catch {
-        data = { error: rawText || `HTTP ${res.status}` }
-      }
 
-      if (!res.ok) {
-        const rawErr = (data?.error || data?.message || '').trim()
-        const hasUpstreamFootprint =
-          /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|http\s*\d{3}/i.test(
-            rawErr,
+      for (let attempt = 0; attempt <= 1; attempt++) {
+        const attemptController = new AbortController()
+        let attemptTimedOut = false
+        const onSessionAbort = () => attemptController.abort()
+        if (sessionController.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError')
+        }
+        sessionController.signal.addEventListener('abort', onSessionAbort, {
+          once: true,
+        })
+        const attemptTimeoutId = window.setTimeout(() => {
+          attemptTimedOut = true
+          attemptController.abort()
+        }, ENV_ATTEMPT_TIMEOUT_MS)
+
+        let res: Response
+        let rawText: string
+        try {
+          res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
+            method: 'POST',
+            mode: 'cors',
+            cache: 'no-store',
+            headers,
+            signal: attemptController.signal,
+            body: requestBody,
+          })
+          rawText = await res.text()
+        } catch (fetchErr) {
+          if (sessionController.signal.aborted) {
+            throw fetchErr
+          }
+          if (attemptTimedOut) {
+            throw new Error(
+              'The request timed out after 60 seconds. Check your connection and try again.',
+              { cause: fetchErr },
+            )
+          }
+          const isNetworkErr =
+            fetchErr instanceof TypeError ||
+            (fetchErr instanceof Error &&
+              ENV_NETWORK_ERROR_PATTERN.test(fetchErr.message))
+          if (isNetworkErr) {
+            if (attempt === 0) {
+              await sleepWithAbortSignal(
+                ENV_RETRY_DELAY_MS,
+                sessionController.signal,
+              )
+              continue
+            }
+            throw new Error(ENV_NETWORK_MESSAGE, { cause: fetchErr })
+          }
+          throw fetchErr
+        } finally {
+          window.clearTimeout(attemptTimeoutId)
+          sessionController.signal.removeEventListener('abort', onSessionAbort)
+        }
+
+        data = {}
+        try {
+          data = JSON.parse(rawText)
+        } catch {
+          data = { error: rawText || `HTTP ${res.status}` }
+        }
+
+        if (res.ok) {
+          break
+        }
+
+        const isTransient =
+          res.status === 502 ||
+          res.status === 503 ||
+          res.status === 504 ||
+          res.status === 429
+        if (isTransient && attempt === 0) {
+          await sleepWithAbortSignal(
+            ENV_RETRY_DELAY_MS,
+            sessionController.signal,
           )
+          continue
+        }
+
+        const rawErr = (data?.error || data?.message || '').trim()
         throw new Error(
           res.status >= 500 ||
             res.status === 429 ||
             res.status === 401 ||
             res.status === 403 ||
             !rawErr ||
-            hasUpstreamFootprint
-            ? 'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+            ENV_UPSTREAM_PATTERN.test(rawErr)
+            ? ENV_BUSY_MESSAGE
             : rawErr,
         )
       }
 
-      if (!controller.signal.aborted) {
+      if (!sessionController.signal.aborted) {
         const text =
           String(data?.reply || '').trim() ||
           'No response text was returned by the intelligence engine.'
@@ -166,26 +257,24 @@ export function EnvironmentAssistant({
         })
       }
     } catch (err) {
+      if (abortRef.current !== sessionController) {
+        return
+      }
       if (err instanceof DOMException && err.name === 'AbortError') {
-        if (abortRef.current === controller) {
-          setError(
-            'The request timed out after 25 seconds. Check your connection and try again.',
-          )
-        }
+        setError(
+          'The request timed out after 60 seconds. Check your connection and try again.',
+        )
       } else {
         const rawMsg = err instanceof Error ? err.message : ''
-        const safeMsg =
-          !rawMsg ||
-          /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|http\s*\d{3}/i.test(
-            rawMsg,
-          )
-            ? 'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+        const safeMsg = ENV_NETWORK_ERROR_PATTERN.test(rawMsg)
+          ? ENV_NETWORK_MESSAGE
+          : !rawMsg || ENV_UPSTREAM_PATTERN.test(rawMsg)
+            ? ENV_BUSY_MESSAGE
             : rawMsg
         setError(safeMsg)
       }
     } finally {
-      window.clearTimeout(timeoutId)
-      if (abortRef.current === controller) {
+      if (abortRef.current === sessionController) {
         setIsLoading(false)
       }
     }

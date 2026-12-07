@@ -2,8 +2,21 @@ import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Max-Age": "86400",
 };
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json",
+    },
+  });
+}
 
 const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
@@ -954,11 +967,28 @@ async function generateWithFailover(params: {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
   try {
-    const body = await req.json();
+    let body: Record<string, unknown>;
+    try {
+      const parsedBody: unknown = await req.json();
+      body =
+        parsedBody && typeof parsedBody === "object"
+          ? (parsedBody as Record<string, unknown>)
+          : {};
+    } catch {
+      return jsonResponse(
+        { error: "Invalid request payload. Please try again." },
+        400,
+      );
+    }
+
     const prompt = String(body?.prompt || "").trim();
     const hasAttachments = Array.isArray(body?.attachments) && body.attachments.length > 0;
     const effectivePrompt =
@@ -968,9 +998,9 @@ serve(async (req) => {
         : "");
 
     if (!effectivePrompt) {
-      return new Response(
-        JSON.stringify({ error: "Please enter a question or attach a file to analyse." }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      return jsonResponse(
+        { error: "Please enter a question or attach a file to analyse." },
+        400,
       );
     }
 
@@ -985,17 +1015,16 @@ serve(async (req) => {
     if (!apiKey) {
       console.error("[mineiq-analyse] GEMINI_API_KEY secret is not configured.");
       if (isImageRequest) {
-        return new Response(
-          JSON.stringify(buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili)),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        return jsonResponse(
+          buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili),
         );
       }
-      return new Response(
-        JSON.stringify({
+      return jsonResponse(
+        {
           code: "ENGINE_CONFIG",
           error: NEUTRAL_BUSY_MESSAGE,
-        }),
-        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        },
+        503,
       );
     }
 
@@ -1020,17 +1049,13 @@ serve(async (req) => {
 
     if (!attempt.ok) {
       if (isImageRequest) {
-        return new Response(
-          JSON.stringify(buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili)),
-          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        return jsonResponse(
+          buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili),
         );
       }
-      return new Response(
-        JSON.stringify({ code: attempt.code, error: attempt.message }),
-        {
-          status: attempt.status,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        },
+      return jsonResponse(
+        { code: attempt.code, error: attempt.message },
+        attempt.status,
       );
     }
 
@@ -1061,9 +1086,8 @@ serve(async (req) => {
     const { cleanedText, followUps } = extractFollowUpsAndCleanText(combinedText);
 
     if (!cleanedText && isImageRequest) {
-      return new Response(
-        JSON.stringify(buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili)),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      return jsonResponse(
+        buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili),
       );
     }
 
@@ -1075,19 +1099,17 @@ serve(async (req) => {
       payload.followUps = followUps;
     }
 
-    return new Response(JSON.stringify(payload), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return jsonResponse(payload);
   } catch (err) {
     console.error(
       `[mineiq-analyse] unhandled error=${scrubLogText(err instanceof Error ? err.message : String(err))}`,
     );
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      {
         code: "ENGINE_BUSY",
         error: NEUTRAL_BUSY_MESSAGE,
-      }),
-      { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      },
+      503,
     );
   }
 });

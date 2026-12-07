@@ -1634,4 +1634,58 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(alert.textContent).not.toMatch(/gemini|google|api|billing/i)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
+
+  it('auto-retries mobile WebKit Load failed network errors with a fresh AbortSignal and replaces raw Load failed wording', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    const seenSignals: Array<AbortSignal | null | undefined> = []
+    let callCount = 0
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (_input, init) => {
+        callCount += 1
+        seenSignals.push(init?.signal)
+        if (callCount === 1) {
+          throw new TypeError('Load failed')
+        }
+        if (callCount === 2) {
+          return new Response(
+            JSON.stringify({
+              reply: '## Mobile Recovery\n\nRecovered after WebKit Load failed.',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        throw new TypeError('Load failed')
+      })
+
+    renderApp('/app/workspace')
+
+    const input = await screen.findByPlaceholderText('Ask MINEIQ')
+    await user.type(input, 'Gold')
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
+
+    // Attempt 1 throws TypeError("Load failed") -> retries after 1000ms with a fresh AbortSignal -> succeeds
+    expect(
+      await screen.findByText('Mobile Recovery', {}, { timeout: 6000 }),
+    ).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(seenSignals[0]).toBeTruthy()
+    expect(seenSignals[1]).toBeTruthy()
+    expect(seenSignals[0]).not.toBe(seenSignals[1])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    // Second turn fails with TypeError("Load failed") on both initial attempt and retry -> brand-pure message, never raw "Load failed"
+    const followInput = screen.getByPlaceholderText('Ask MINEIQ')
+    await user.type(followInput, 'Copper')
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
+
+    const alert = await screen.findByRole('alert', {}, { timeout: 6000 })
+    expect(alert).toHaveTextContent(
+      'Connection interrupted while reaching MINEIQ Intelligence Synthesis. Please check your connection and retry.',
+    )
+    expect(alert.textContent).not.toMatch(/load failed|gemini|google|api|billing|quota/i)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
 })

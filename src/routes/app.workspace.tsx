@@ -165,11 +165,17 @@ const TEXT_THINKING_STAGES = [
   'Finishing…',
 ] as const
 
-const CLIENT_RETRY_DELAYS_MS = [1200, 2500] as const
+const CLIENT_RETRY_DELAYS_MS = [1000, 2500] as const
+const NETWORK_RETRY_DELAY_MS = 1000
+const ATTEMPT_TIMEOUT_MS = 60000
 const MAX_OUTGOING_HISTORY_TURNS = 8
 const MAX_OUTGOING_TURN_CHARS = 4000
 const NEUTRAL_SYNTHESIS_BUSY_MESSAGE =
   'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+const NETWORK_INTERRUPTED_MESSAGE =
+  'Connection interrupted while reaching MINEIQ Intelligence Synthesis. Please check your connection and retry.'
+const NETWORK_ERROR_PATTERN =
+  /load\s+failed|failed\s+to\s+fetch|networkerror|network\s+request\s+failed|fetch\s+failed|internet\s+connection\s+appears\s+to\s+be\s+offline/i
 const UPSTREAM_FOOTPRINT_PATTERN =
   /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|traceback|generativelanguage|rate\s*limit|overload|high\s*demand|http\s*\d{3}/i
 
@@ -217,8 +223,19 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function isNetworkFetchError(err: unknown): boolean {
+  if (err instanceof TypeError) return true
+  if (err instanceof Error && NETWORK_ERROR_PATTERN.test(err.message)) {
+    return true
+  }
+  return false
+}
+
 function sanitizeClientErrorMessage(raw: string): string {
   const cleaned = raw.replace(/\s+/g, ' ').trim()
+  if (NETWORK_ERROR_PATTERN.test(cleaned)) {
+    return NETWORK_INTERRUPTED_MESSAGE
+  }
   if (!cleaned || UPSTREAM_FOOTPRINT_PATTERN.test(cleaned)) {
     return NEUTRAL_SYNTHESIS_BUSY_MESSAGE
   }
@@ -492,10 +509,8 @@ export function WorkspacePage() {
       if (!text) return
 
       abortRef.current?.abort()
-      const controller = new AbortController()
-      abortRef.current = controller
-      const timeoutMs = 60000
-      const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
+      const sessionController = new AbortController()
+      abortRef.current = sessionController
 
       const now = Date.now()
       const rawEffectiveContext = options?.overrideContext ?? context
@@ -678,18 +693,72 @@ export function WorkspacePage() {
           message?: string
         } = {}
 
-        for (let attempt = 0; attempt <= CLIENT_RETRY_DELAYS_MS.length; attempt++) {
-          const res = await fetch(
-            `${SUPABASE_URL}/functions/v1/mineiq-analyse`,
-            {
-              method: 'POST',
-              headers: getSupabaseFunctionHeaders(),
-              signal: controller.signal,
-              body: requestPayload,
-            },
-          )
+        let networkRetryCount = 0
 
-          const rawTextRes = await res.text()
+        for (
+          let attempt = 0;
+          attempt <= CLIENT_RETRY_DELAYS_MS.length;
+          attempt++
+        ) {
+          const attemptController = new AbortController()
+          let attemptTimedOut = false
+          const onSessionAbort = () => attemptController.abort()
+          if (sessionController.signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError')
+          }
+          sessionController.signal.addEventListener('abort', onSessionAbort, {
+            once: true,
+          })
+          const attemptTimeoutId = window.setTimeout(() => {
+            attemptTimedOut = true
+            attemptController.abort()
+          }, ATTEMPT_TIMEOUT_MS)
+
+          let res: Response
+          let rawTextRes: string
+          try {
+            res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
+              method: 'POST',
+              mode: 'cors',
+              cache: 'no-store',
+              headers: getSupabaseFunctionHeaders(),
+              signal: attemptController.signal,
+              body: requestPayload,
+            })
+            rawTextRes = await res.text()
+          } catch (fetchErr) {
+            if (sessionController.signal.aborted) {
+              throw fetchErr
+            }
+            if (attemptTimedOut) {
+              throw new WorkspaceAnalysisError(
+                `The request timed out after ${Math.round(ATTEMPT_TIMEOUT_MS / 1000)} seconds. Check your connection and try again.`,
+                'ENGINE_BUSY',
+              )
+            }
+            if (isNetworkFetchError(fetchErr)) {
+              if (networkRetryCount < 1) {
+                networkRetryCount += 1
+                await sleepWithAbort(
+                  NETWORK_RETRY_DELAY_MS,
+                  sessionController.signal,
+                )
+                continue
+              }
+              throw new WorkspaceAnalysisError(
+                NETWORK_INTERRUPTED_MESSAGE,
+                'ENGINE_BUSY',
+              )
+            }
+            throw fetchErr
+          } finally {
+            window.clearTimeout(attemptTimeoutId)
+            sessionController.signal.removeEventListener(
+              'abort',
+              onSessionAbort,
+            )
+          }
+
           data = {}
           try {
             data = JSON.parse(rawTextRes)
@@ -709,7 +778,9 @@ export function WorkspacePage() {
             code === 'QUOTA_EXCEEDED'
           const isTransientOverload =
             !isNonRetryableCode &&
-            (res.status === 503 ||
+            (res.status === 502 ||
+              res.status === 503 ||
+              res.status === 504 ||
               res.status === 429 ||
               code === 'ENGINE_BUSY' ||
               code === 'OVERLOADED')
@@ -717,7 +788,7 @@ export function WorkspacePage() {
           if (isTransientOverload && attempt < CLIENT_RETRY_DELAYS_MS.length) {
             await sleepWithAbort(
               CLIENT_RETRY_DELAYS_MS[attempt],
-              controller.signal,
+              sessionController.signal,
             )
             continue
           }
@@ -733,7 +804,7 @@ export function WorkspacePage() {
           )
         }
 
-        if (!controller.signal.aborted) {
+        if (!sessionController.signal.aborted) {
           const validImages = Array.isArray(data?.images)
             ? data.images.filter(
                 (img): img is GeneratedImage =>
@@ -790,23 +861,23 @@ export function WorkspacePage() {
           scrollToBottom()
         }
       } catch (err) {
-        if (abortRef.current !== controller) {
+        if (abortRef.current !== sessionController) {
           return
         }
         const isTimeout =
           err instanceof DOMException && err.name === 'AbortError'
         const message = isTimeout
-          ? `The request timed out after ${Math.round(timeoutMs / 1000)} seconds. Check your connection and try again.`
-          : err instanceof Error
-            ? sanitizeClientErrorMessage(err.message)
-            : NEUTRAL_SYNTHESIS_BUSY_MESSAGE
+          ? `The request timed out after ${Math.round(ATTEMPT_TIMEOUT_MS / 1000)} seconds. Check your connection and try again.`
+          : isNetworkFetchError(err)
+            ? NETWORK_INTERRUPTED_MESSAGE
+            : err instanceof Error
+              ? sanitizeClientErrorMessage(err.message)
+              : NEUTRAL_SYNTHESIS_BUSY_MESSAGE
 
         const errorCode: SafeDiagnosticCode | undefined =
           err instanceof WorkspaceAnalysisError
             ? err.diagnosticCode
-            : isTimeout
-              ? 'ENGINE_BUSY'
-              : 'ENGINE_BUSY'
+            : 'ENGINE_BUSY'
 
         const errorMessage: ChatMessage = {
           id: createId(),
@@ -825,8 +896,7 @@ export function WorkspacePage() {
         })
         scrollToBottom()
       } finally {
-        window.clearTimeout(timeoutId)
-        if (abortRef.current === controller) {
+        if (abortRef.current === sessionController) {
           setPendingSessionId(null)
         }
       }
