@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
           version: latest
 
@@ -36,4 +36,5 @@ jobs:
             echo "::error::SUPABASE_ACCESS_TOKEN secret is not set in GitHub repository secrets."
             exit 1
           fi
-          supabase functions deploy mineiq-analyse --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt --yes
+          supabase --version
+          supabase functions deploy mineiq-analyse --remote="$SUPABASE_PROJECT_REF" --no-verify-jwt --use-api --yes

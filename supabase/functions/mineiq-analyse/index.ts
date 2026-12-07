@@ -5,10 +5,29 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const TEXT_MODEL_ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
-const IMAGE_MODEL_ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent";
+const GEMINI_API_BASE =
+  "https://generativelanguage.googleapis.com/v1beta/models";
+
+const TEXT_MODEL_CHAIN = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+] as const;
+
+const IMAGE_MODEL_CHAIN = [
+  "gemini-3.1-flash-image-preview",
+  "gemini-2.5-flash-image-preview",
+  "gemini-2.0-flash-preview-image-generation",
+] as const;
+
+const MAX_ATTEMPTS_PER_MODEL = 2;
+const BASE_RETRY_DELAY_MS = 550;
+const TEXT_ATTEMPT_TIMEOUT_MS = 12_000;
+const IMAGE_ATTEMPT_TIMEOUT_MS = 20_000;
+
+const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
+const TRANSIENT_ERROR_PATTERN =
+  /high demand|overload|unavailable|rate limit|resource_exhausted|quota|try again|temporarily/i;
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -394,6 +413,136 @@ function buildGeminiContents(
   return normalized;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(status: number, message: string): boolean {
+  if (RETRYABLE_HTTP_STATUSES.has(status)) return true;
+  return TRANSIENT_ERROR_PATTERN.test(message);
+}
+
+interface GeminiAttemptResult {
+  ok: true;
+  model: string;
+  data: Record<string, unknown>;
+}
+
+interface GeminiFailoverFailure {
+  ok: false;
+  status: number;
+  message: string;
+  wasTransient: boolean;
+}
+
+async function generateWithFailover(params: {
+  models: readonly string[];
+  apiKey: string;
+  requestBody: Record<string, unknown>;
+  attemptTimeoutMs: number;
+}): Promise<GeminiAttemptResult | GeminiFailoverFailure> {
+  let lastStatus = 503;
+  let lastMessage =
+    "The intelligence engine is temporarily busy across available models. Please try again shortly.";
+  let sawTransient = false;
+
+  for (const model of params.models) {
+    const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": params.apiKey,
+          },
+          body: JSON.stringify(params.requestBody),
+          signal: AbortSignal.timeout(params.attemptTimeoutMs),
+        });
+
+        const rawText = await res.text();
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+        } catch {
+          parsed = {};
+        }
+
+        if (res.ok) {
+          return { ok: true, model, data: parsed };
+        }
+
+        const errObj =
+          parsed.error && typeof parsed.error === "object"
+            ? (parsed.error as Record<string, unknown>)
+            : null;
+        const upstreamMessage =
+          typeof errObj?.message === "string" && errObj.message.trim()
+            ? errObj.message.trim()
+            : `Upstream model request failed with HTTP ${res.status}.`;
+
+        lastStatus = res.status;
+        lastMessage = upstreamMessage;
+
+        // If a model ID is retired or unavailable (404), fail over immediately to the next model
+        if (res.status === 404) {
+          sawTransient = true;
+          console.warn(
+            `[mineiq-analyse] Model ${model} returned 404; failing over to next model.`,
+          );
+          break;
+        }
+
+        // Retry with short backoff on 429 / 503 / 5xx or transient overload messages, then fail over
+        if (isRetryableStatus(res.status, upstreamMessage)) {
+          sawTransient = true;
+          console.warn(
+            `[mineiq-analyse] Model ${model} attempt ${attempt} failed (HTTP ${res.status}): ${upstreamMessage.slice(0, 140)}`,
+          );
+          if (attempt < MAX_ATTEMPTS_PER_MODEL) {
+            const jitterMs = Math.floor(Math.random() * 180);
+            await sleep(BASE_RETRY_DELAY_MS * attempt + jitterMs);
+            continue;
+          }
+          break;
+        }
+
+        // Non-retryable client error (e.g., invalid API key 401/403 or bad request 400)
+        return {
+          ok: false,
+          status: res.status,
+          message: upstreamMessage,
+          wasTransient: false,
+        };
+      } catch (err) {
+        sawTransient = true;
+        const errMsg =
+          err instanceof Error ? err.message : "Upstream network or timeout error.";
+        lastStatus = 503;
+        lastMessage = errMsg;
+        console.warn(
+          `[mineiq-analyse] Model ${model} attempt ${attempt} threw: ${errMsg.slice(0, 140)}`,
+        );
+        if (attempt < MAX_ATTEMPTS_PER_MODEL) {
+          const jitterMs = Math.floor(Math.random() * 180);
+          await sleep(BASE_RETRY_DELAY_MS * attempt + jitterMs);
+          continue;
+        }
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    status: sawTransient ? 503 : lastStatus,
+    message: sawTransient
+      ? "The intelligence engine is temporarily experiencing high demand across available models. Please try again in a few seconds."
+      : lastMessage,
+    wasTransient: sawTransient,
+  };
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -432,7 +581,7 @@ serve(async (req) => {
     const currentParts = buildCurrentUserParts(effectivePrompt, body?.attachments);
     const contents = buildGeminiContents(body?.history, currentParts, effectivePrompt);
 
-    const endpoint = isImageMode ? IMAGE_MODEL_ENDPOINT : TEXT_MODEL_ENDPOINT;
+    const modelChain = isImageMode ? IMAGE_MODEL_CHAIN : TEXT_MODEL_CHAIN;
     const requestBody: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
@@ -444,22 +593,36 @@ serve(async (req) => {
       };
     }
 
-    const geminiRes = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify(requestBody),
+    const attempt = await generateWithFailover({
+      models: modelChain,
+      apiKey,
+      requestBody,
+      attemptTimeoutMs: isImageMode
+        ? IMAGE_ATTEMPT_TIMEOUT_MS
+        : TEXT_ATTEMPT_TIMEOUT_MS,
     });
 
-    const data = await geminiRes.json();
-    if (!geminiRes.ok) {
+    if (!attempt.ok) {
       return new Response(
-        JSON.stringify({ error: data?.error?.message || "Gemini API request failed." }),
-        { status: geminiRes.status, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        JSON.stringify({ error: attempt.message }),
+        {
+          status: attempt.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
       );
     }
+
+    const data = attempt.data as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string;
+            inlineData?: { mimeType?: string; data?: string };
+            inline_data?: { mime_type?: string; data?: string };
+          }>;
+        };
+      }>;
+    };
 
     const responseParts = Array.isArray(data?.candidates?.[0]?.content?.parts)
       ? data.candidates[0].content.parts
