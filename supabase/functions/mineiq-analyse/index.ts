@@ -9,6 +9,8 @@ const GEMINI_API_BASE =
   "https://generativelanguage.googleapis.com/v1beta/models";
 
 const TEXT_MODEL_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-3-flash-preview",
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
 ] as const;
@@ -30,6 +32,8 @@ const HARD_QUOTA_PATTERN =
   /perday|daily|limit:\s*0|exceeded your current quota|free_tier_requests|billing|check your plan and billing/i;
 const MODEL_UNSUPPORTED_PATTERN =
   /not found|not supported for generatecontent|is not supported|deprecated|no longer available|unknown model/i;
+const THINKING_CONFIG_UNSUPPORTED_PATTERN =
+  /thinking[_ ]?config|thinking[_ ]?budget|unknown name "thinking/i;
 const OVERLOADED_PATTERN =
   /high demand|overload|unavailable|temporarily|try again|rate limit|resource_exhausted|too many requests/i;
 
@@ -503,96 +507,118 @@ async function generateWithFailover(params: {
     const model = params.models[modelIdx];
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
     const hasNextModel = modelIdx < params.models.length - 1;
+    let bodyToSend = params.requestBody;
 
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": params.apiKey,
-        },
-        body: JSON.stringify(params.requestBody),
-        signal: AbortSignal.timeout(params.attemptTimeoutMs),
-      });
-
-      const rawText = await res.text();
-      let parsed: Record<string, unknown> = {};
+    for (let compatRetry = 0; compatRetry <= 1; compatRetry++) {
       try {
-        parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
-      } catch {
-        parsed = {};
-      }
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": params.apiKey,
+          },
+          body: JSON.stringify(bodyToSend),
+          signal: AbortSignal.timeout(params.attemptTimeoutMs),
+        });
 
-      if (res.ok) {
-        return { ok: true, model, data: parsed };
-      }
+        const rawText = await res.text();
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+        } catch {
+          parsed = {};
+        }
 
-      const upstreamMessage = extractGeminiErrorMessage(parsed, res.status);
-      console.error(
-        `[mineiq-analyse] model=${model} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
-      );
+        if (res.ok) {
+          return { ok: true, model, data: parsed };
+        }
 
-      lastStatus = res.status;
-      lastMessage = upstreamMessage;
+        const upstreamMessage = extractGeminiErrorMessage(parsed, res.status);
+        console.error(
+          `[mineiq-analyse] model=${model} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
+        );
 
-      // 1. Invalid or unauthorized API key: stop immediately with clear error code
-      if (isApiKeyError(res.status, upstreamMessage, parsed)) {
+        lastStatus = res.status;
+        lastMessage = upstreamMessage;
+
+        // 1. Invalid or unauthorized API key: stop immediately with clear error code
+        if (isApiKeyError(res.status, upstreamMessage, parsed)) {
+          return {
+            ok: false,
+            status: 401,
+            code: "API_KEY_INVALID",
+            message:
+              "The server Gemini API key is invalid or unauthorized. Please update GEMINI_API_KEY in Supabase Edge Function secrets.",
+          };
+        }
+
+        // 2. If a model rejects thinkingConfig with 400, strip thinkingConfig and retry immediately
+        if (
+          res.status === 400 &&
+          compatRetry === 0 &&
+          THINKING_CONFIG_UNSUPPORTED_PATTERN.test(upstreamMessage) &&
+          bodyToSend.generationConfig &&
+          typeof bodyToSend.generationConfig === "object"
+        ) {
+          const { thinkingConfig: _removed, ...restGenConfig } =
+            bodyToSend.generationConfig as Record<string, unknown>;
+          void _removed;
+          bodyToSend = {
+            ...bodyToSend,
+            generationConfig: restGenConfig,
+          };
+          continue;
+        }
+
+        // 3. Skip 404 or 400 model-unsupported errors immediately to next model
+        if (
+          res.status === 404 ||
+          (res.status === 400 && MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage))
+        ) {
+          break;
+        }
+
+        // 4. Hard daily/billing quota exhaustion on this model: fail over immediately
+        if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
+          sawQuotaExceeded = true;
+          break;
+        }
+
+        // 5. Transient 429 rate-limit or 503/5xx high-demand: lightweight 250ms failover delay
+        if (
+          res.status === 429 ||
+          res.status === 503 ||
+          res.status === 500 ||
+          res.status === 502 ||
+          res.status === 504 ||
+          OVERLOADED_PATTERN.test(upstreamMessage)
+        ) {
+          sawOverloaded = true;
+          if (hasNextModel) {
+            await sleep(FAILOVER_DELAY_MS);
+          }
+          break;
+        }
+
+        // 6. Other non-retryable 400 bad-request payload errors
         return {
           ok: false,
-          status: 401,
-          code: "API_KEY_INVALID",
+          status: res.status,
+          code: "UPSTREAM_ERROR",
           message:
-            "The server Gemini API key is invalid or unauthorized. Please update GEMINI_API_KEY in Supabase Edge Function secrets.",
+            "The intelligence request could not be processed. Please refine your prompt or attached files and try again.",
         };
-      }
-
-      // 2. Skip 404 or 400 model-unsupported errors immediately to next model
-      if (
-        res.status === 404 ||
-        (res.status === 400 && MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage))
-      ) {
-        continue;
-      }
-
-      // 3. Hard daily/billing quota exhaustion on this model: fail over immediately
-      if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
-        sawQuotaExceeded = true;
-        continue;
-      }
-
-      // 4. Transient 429 rate-limit or 503/5xx high-demand: lightweight 250ms failover delay
-      if (
-        res.status === 429 ||
-        res.status === 503 ||
-        res.status === 500 ||
-        res.status === 502 ||
-        res.status === 504 ||
-        OVERLOADED_PATTERN.test(upstreamMessage)
-      ) {
+      } catch (err) {
         sawOverloaded = true;
+        const errMsg =
+          err instanceof Error ? err.message : "Upstream network or timeout error.";
+        console.error(
+          `[mineiq-analyse] model=${model} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
+        );
         if (hasNextModel) {
           await sleep(FAILOVER_DELAY_MS);
         }
-        continue;
-      }
-
-      // 5. Other non-retryable 400 bad-request payload errors
-      return {
-        ok: false,
-        status: res.status,
-        code: "UPSTREAM_ERROR",
-        message:
-          "The intelligence request could not be processed. Please refine your prompt or attached files and try again.",
-      };
-    } catch (err) {
-      sawOverloaded = true;
-      const errMsg =
-        err instanceof Error ? err.message : "Upstream network or timeout error.";
-      console.error(
-        `[mineiq-analyse] model=${model} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
-      );
-      if (hasNextModel) {
-        await sleep(FAILOVER_DELAY_MS);
+        break;
       }
     }
   }
