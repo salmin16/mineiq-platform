@@ -14,37 +14,37 @@ const THEME_PATTERNS: Array<{ theme: Exclude<MiningTheme, 'general'>; pattern: R
   {
     theme: 'blasting',
     pattern:
-      /\b(blast|blasting|powder factor|burden|spacing|fragmentation|explosive|anfo|emulsion|detonator|bench|toe|drill)\b/i,
+      /\b(blast|blasting|powder factor|burden|spacing|fragmentation|explosive|anfo|emulsion|detonator|bench|toe|drill|mlipuko|baruti|ulipuaji)\b/i,
   },
   {
     theme: 'ventilation',
     pattern:
-      /\b(ventilation|airflow|fan|diesel|dpm|methane|dust|heat stress|cooling|airway|velocity)\b/i,
+      /\b(ventilation|airflow|fan|diesel|dpm|methane|dust|heat stress|cooling|airway|velocity|hewa|vumbi|joto)\b/i,
   },
   {
     theme: 'processing',
     pattern:
-      /\b(recovery|mill|flotation|cil|cip|leach|cyanide|tailings|grind|crusher|metallurg|concentrate|reagent|grade)\b/i,
+      /\b(recovery|mill|flotation|cil|cip|leach|cyanide|tailings|grind|crusher|metallurg|concentrate|reagent|grade|uchenjuaji|dhahabu|shaba|mtambo)\b/i,
   },
   {
     theme: 'geotechnical',
     pattern:
-      /\b(geotech|rock mechanics|ground support|rockbolt|stope|slope|rmr|q-system|seismic|subsidence|backfill|paste fill|pillar)\b/i,
+      /\b(geotech|rock mechanics|ground support|rockbolt|stope|slope|rmr|q-system|seismic|subsidence|backfill|paste fill|pillar|mwamba|miamba|handaki|nguzo)\b/i,
   },
   {
     theme: 'planning',
     pattern:
-      /\b(mine plan|haulage|lhd|truck|hoist|shaft|decline|development|schedule|cut-off|open pit|dilution|production|fleet|availability)\b/i,
+      /\b(mine plan|haulage|lhd|truck|hoist|shaft|decline|development|schedule|cut-off|open pit|dilution|production|fleet|availability|usafirishaji|uzalishaji|shimo)\b/i,
   },
   {
     theme: 'dewatering',
     pattern:
-      /\b(pump|dewatering|hydrogeolog|inflow|sump|groundwater|discharge head|pipeline)\b/i,
+      /\b(pump|dewatering|hydrogeolog|inflow|sump|groundwater|discharge head|pipeline|pampu|maji)\b/i,
   },
   {
     theme: 'regulatory',
     pattern:
-      /\b(licence|license|permit|royalty|regulation|compliance|statutory|gistm|closure|environmental|legislation|esg)\b/i,
+      /\b(licence|license|permit|royalty|regulation|compliance|statutory|gistm|closure|environmental|legislation|esg|sheria|leseni|kibali|mazingira|mrabaha)\b/i,
   },
 ]
 

@@ -1,17 +1,41 @@
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import {
+  Check,
   ChevronDown,
-  LayoutDashboard,
+  Copy,
+  Download,
   LogOut,
-  Map,
+  Mail,
   MessageSquare,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  Share2,
+  ShieldCheck,
   SquarePen,
   Trash2,
+  X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Logo } from '@/components/brand/logo'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   ENVIRONMENTS,
   type EnvironmentId,
@@ -20,11 +44,25 @@ import {
 import { getUserDisplayProfile, signOut, useAuth } from '@/lib/auth'
 import {
   deleteWorkspaceSession,
+  renameWorkspaceSession,
   resetNewChatGreetingCounter,
   setActiveWorkspaceSessionId,
   startNewWorkspaceChat,
+  togglePinWorkspaceSession,
   useWorkspaceSessions,
+  type ConversationSession,
 } from '@/lib/workspace-sessions'
+import {
+  buildMailtoShareHref,
+  buildSanitizedSharePayload,
+  canUseNativeShare,
+  copySanitizedShareText,
+  downloadSanitizedShareText,
+  isMobileSharePreferred,
+  recordShareFootprint,
+  shareViaNativeBrowser,
+  type ShareScope,
+} from '@/lib/workspace-share'
 import { cn } from '@/lib/utils'
 
 const SIDEBAR_ENV_ORDER: readonly EnvironmentId[] = [
@@ -50,6 +88,45 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const [environmentsOpen, setEnvironmentsOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
 
+  // Inline rename state
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const renameInputRef = useRef<HTMLInputElement | null>(null)
+
+  // Desktop/fallback Share dialog state
+  const [shareSessionId, setShareSessionId] = useState<string | null>(null)
+  const [shareScope, setShareScope] = useState<ShareScope>('full')
+  const [shareCopied, setShareCopied] = useState(false)
+  const shareCopyTimerRef = useRef<number | null>(null)
+
+  const shareSession = useMemo(
+    () => sessions.find((s) => s.id === shareSessionId) ?? null,
+    [sessions, shareSessionId],
+  )
+
+  const sharePayload = useMemo(
+    () =>
+      shareSession ? buildSanitizedSharePayload(shareSession, shareScope) : null,
+    [shareSession, shareScope],
+  )
+
+  useEffect(() => {
+    if (!renamingId) return
+    const frameId = window.requestAnimationFrame(() => {
+      renameInputRef.current?.focus()
+      renameInputRef.current?.select()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [renamingId])
+
+  useEffect(() => {
+    return () => {
+      if (shareCopyTimerRef.current !== null) {
+        window.clearTimeout(shareCopyTimerRef.current)
+      }
+    }
+  }, [])
+
   const handleNewChat = () => {
     startNewWorkspaceChat()
     onNavigate?.()
@@ -57,19 +134,99 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   }
 
   const handleOpenRecent = (sessionId: string) => {
+    if (renamingId === sessionId) return
     setActiveWorkspaceSessionId(sessionId)
     onNavigate?.()
     void navigate({ to: '/app/workspace', search: { q: undefined } })
   }
 
-  const handleDeleteRecent = (
-    e: React.MouseEvent,
-    sessionId: string,
-    title: string,
-  ) => {
-    e.stopPropagation()
+  const handleTogglePin = (session: ConversationSession) => {
+    const pinned = togglePinWorkspaceSession(session.id)
+    toast.success(
+      pinned
+        ? `Pinned “${session.title}” to the top`
+        : `Unpinned “${session.title}”`,
+    )
+  }
+
+  const handleBeginRename = (session: ConversationSession) => {
+    setRenamingId(session.id)
+    setRenameDraft(session.title)
+  }
+
+  const handleSaveRename = (sessionId: string) => {
+    const cleaned = renameDraft.replace(/\s+/g, ' ').trim()
+    if (!cleaned) {
+      setRenamingId(null)
+      return
+    }
+    const updated = renameWorkspaceSession(sessionId, cleaned)
+    setRenamingId(null)
+    if (updated) {
+      toast.success(`Renamed chat to “${updated.title}”`)
+    }
+  }
+
+  const handleCancelRename = () => {
+    setRenamingId(null)
+    setRenameDraft('')
+  }
+
+  const handleDeleteRecent = (sessionId: string, title: string) => {
+    if (renamingId === sessionId) {
+      setRenamingId(null)
+    }
+    if (shareSessionId === sessionId) {
+      setShareSessionId(null)
+    }
     deleteWorkspaceSession(sessionId)
     toast.success(`Removed “${title}” from Recents`)
+  }
+
+  const handleShareRecent = async (session: ConversationSession) => {
+    const payload = buildSanitizedSharePayload(session, 'full')
+    if (isMobileSharePreferred()) {
+      const outcome = await shareViaNativeBrowser(payload)
+      if (outcome === 'shared') {
+        toast.success('Conversation shared')
+        return
+      }
+      if (outcome === 'cancelled') {
+        return
+      }
+    }
+    setShareScope('full')
+    setShareCopied(false)
+    setShareSessionId(session.id)
+  }
+
+  const handleCopyShare = async () => {
+    if (!sharePayload) return
+    const ok = await copySanitizedShareText(sharePayload)
+    if (!ok) {
+      toast.error('Could not copy automatically. Select and copy the preview.')
+      return
+    }
+    setShareCopied(true)
+    toast.success('Sanitized conversation copied to clipboard')
+    if (shareCopyTimerRef.current !== null) {
+      window.clearTimeout(shareCopyTimerRef.current)
+    }
+    shareCopyTimerRef.current = window.setTimeout(
+      () => setShareCopied(false),
+      2000,
+    )
+  }
+
+  const handleNativeShareFromModal = async () => {
+    if (!sharePayload) return
+    const outcome = await shareViaNativeBrowser(sharePayload)
+    if (outcome === 'shared') {
+      toast.success('Conversation shared')
+      setShareSessionId(null)
+    } else if (outcome === 'failed') {
+      toast.error('System share is unavailable in this browser. Use Copy text.')
+    }
   }
 
   const handleSignOut = async () => {
@@ -93,10 +250,11 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
   const isOnWorkspace = pathname.startsWith('/app/workspace')
   const profile = user ? getUserDisplayProfile(user) : null
+  const nativeShareAvailable = canUseNativeShare()
 
   return (
     <div className="flex h-full max-h-[100dvh] flex-col bg-sidebar text-sidebar-foreground">
-      {/* Brand header (pr-12 clears the mobile drawer close button cleanly) */}
+      {/* Brand header (pr-14 clears the mobile drawer close button cleanly) */}
       <div className="flex shrink-0 items-center justify-between px-4 pt-5 pr-14 pb-4 lg:pr-4">
         <Link
           to="/app/workspace"
@@ -176,7 +334,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       </nav>
 
-      {/* Section 3: Scrollable Recents */}
+      {/* Section 3: Scrollable Recents with Share, Pin, Rename and Delete */}
       <div className="flex min-h-0 flex-1 flex-col border-t border-sidebar-border/45 px-3 pt-3">
         <div className="flex shrink-0 items-center justify-between px-3 pb-2">
           <p className="eyebrow text-sidebar-foreground/50">Recents</p>
@@ -207,6 +365,53 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               {sessions.map((session) => {
                 const isActive =
                   isOnWorkspace && session.id === activeSessionId
+                const isRenaming = renamingId === session.id
+
+                if (isRenaming) {
+                  return (
+                    <li key={session.id}>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault()
+                          handleSaveRename(session.id)
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-sidebar-border bg-sidebar-accent/80 px-2 py-1"
+                      >
+                        <input
+                          ref={renameInputRef}
+                          type="text"
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
+                              handleCancelRename()
+                            }
+                          }}
+                          maxLength={120}
+                          aria-label="Rename conversation"
+                          className="min-h-[36px] min-w-0 flex-1 bg-transparent px-1 text-base text-sidebar-accent-foreground outline-none lg:min-h-[28px] lg:text-xs"
+                        />
+                        <button
+                          type="submit"
+                          aria-label="Save chat name"
+                          className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-md text-gold hover:bg-sidebar-border/60 lg:min-h-[26px] lg:min-w-[26px]"
+                        >
+                          <Check className="size-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCancelRename}
+                          aria-label="Cancel rename"
+                          className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-md text-sidebar-foreground/65 hover:bg-sidebar-border/60 hover:text-sidebar-accent-foreground lg:min-h-[26px] lg:min-w-[26px]"
+                        >
+                          <X className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </form>
+                    </li>
+                  )
+                }
+
                 return (
                   <li key={session.id} className="group relative">
                     <div
@@ -220,24 +425,89 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                       <button
                         type="button"
                         onClick={() => handleOpenRecent(session.id)}
-                        title={session.title}
+                        title={
+                          session.pinned
+                            ? `${session.title} (Pinned)`
+                            : session.title
+                        }
                         className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-lg py-2 pr-1 pl-3 text-left text-[0.82rem] focus-visible:outline-2 focus-visible:outline-sidebar-ring lg:min-h-[36px]"
                       >
+                        {session.pinned ? (
+                          <Pin
+                            className="size-3 shrink-0 text-gold"
+                            aria-hidden="true"
+                          />
+                        ) : null}
                         <span className="truncate">{session.title}</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={(e) =>
-                          handleDeleteRecent(e, session.id, session.title)
-                        }
-                        aria-label={`Delete chat: ${session.title}`}
-                        className={cn(
-                          'mr-0.5 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-sidebar-foreground/50 transition-opacity hover:bg-sidebar-border/60 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:mr-1 lg:min-h-[30px] lg:min-w-[30px]',
-                          'opacity-75 sm:opacity-0 sm:group-hover:opacity-100',
-                        )}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </button>
+
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`Chat actions for ${session.title}`}
+                            className={cn(
+                              'mr-0.5 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-sidebar-foreground/55 transition-opacity hover:bg-sidebar-border/60 hover:text-sidebar-accent-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-sidebar-ring data-[state=open]:opacity-100 motion-reduce:transition-none lg:mr-1 lg:min-h-[30px] lg:min-w-[30px]',
+                              'opacity-80 sm:opacity-0 sm:group-hover:opacity-100',
+                            )}
+                          >
+                            <MoreHorizontal
+                              className="size-4"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          sideOffset={4}
+                          collisionPadding={12}
+                          onCloseAutoFocus={(e) => {
+                            if (renamingId) e.preventDefault()
+                          }}
+                          className="w-44"
+                        >
+                          <DropdownMenuItem
+                            onSelect={() => void handleShareRecent(session)}
+                            className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
+                          >
+                            <Share2 className="size-3.5 text-gold-strong" />
+                            Share
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => handleTogglePin(session)}
+                            className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
+                          >
+                            {session.pinned ? (
+                              <>
+                                <PinOff className="size-3.5 text-gold-strong" />
+                                Unpin
+                              </>
+                            ) : (
+                              <>
+                                <Pin className="size-3.5 text-gold-strong" />
+                                Pin
+                              </>
+                            )}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => handleBeginRename(session)}
+                            className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
+                          >
+                            <Pencil className="size-3.5 text-gold-strong" />
+                            Rename
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              handleDeleteRecent(session.id, session.title)
+                            }
+                            className="min-h-[40px] cursor-pointer text-xs text-destructive focus:text-destructive sm:min-h-0"
+                          >
+                            <Trash2 className="size-3.5" />
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   </li>
                 )
@@ -245,41 +515,6 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
             </ul>
           )}
         </div>
-      </div>
-
-      {/* Subtle utility links */}
-      <div className="shrink-0 border-t border-sidebar-border/45 px-3 py-1.5">
-        <ul className="flex items-center gap-1">
-          <li className="flex-1">
-            <Link
-              to="/app"
-              onClick={onNavigate}
-              activeOptions={{ exact: true }}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground motion-reduce:transition-none lg:min-h-[34px]"
-              activeProps={{
-                className:
-                  'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
-              }}
-            >
-              <LayoutDashboard className="size-3.5" aria-hidden="true" />
-              <span>Overview</span>
-            </Link>
-          </li>
-          <li className="flex-1">
-            <Link
-              to="/app/roadmap"
-              onClick={onNavigate}
-              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-sidebar-foreground/65 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground motion-reduce:transition-none lg:min-h-[34px]"
-              activeProps={{
-                className:
-                  'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
-              }}
-            >
-              <Map className="size-3.5" aria-hidden="true" />
-              <span>Roadmap</span>
-            </Link>
-          </li>
-        </ul>
       </div>
 
       {/* Bottom-left anchored User Profile card with mobile safe-area inset */}
@@ -320,6 +555,155 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         </div>
       ) : null}
+
+      {/* PC/desktop and fallback sanitized Share dialog */}
+      <Dialog
+        open={Boolean(shareSession)}
+        onOpenChange={(open) => {
+          if (!open) setShareSessionId(null)
+        }}
+      >
+        <DialogContent className="max-h-[85dvh] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border-border/80 bg-card p-5 sm:max-w-lg sm:p-6">
+          <DialogHeader className="text-left">
+            <DialogTitle className="text-lg font-medium text-foreground">
+              Share conversation
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
+              Sanitized output with internal prompts, tokens and private
+              metadata automatically stripped.
+            </DialogDescription>
+          </DialogHeader>
+
+          {sharePayload ? (
+            <div className="space-y-4">
+              {/* Scope selector */}
+              <div
+                role="tablist"
+                aria-label="Share scope"
+                className="grid grid-cols-2 rounded-lg bg-muted p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={shareScope === 'full'}
+                  onClick={() => {
+                    setShareScope('full')
+                    setShareCopied(false)
+                  }}
+                  className={cn(
+                    'min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0',
+                    shareScope === 'full'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Full conversation
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={shareScope === 'latest'}
+                  onClick={() => {
+                    setShareScope('latest')
+                    setShareCopied(false)
+                  }}
+                  className={cn(
+                    'min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0',
+                    shareScope === 'latest'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  Latest synthesis
+                </button>
+              </div>
+
+              {/* Sanitized preview */}
+              <div
+                aria-label="Sanitized share preview"
+                className="max-h-52 overflow-y-auto rounded-xl border border-border/75 bg-muted/35 p-3.5 text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground/90"
+              >
+                {sharePayload.text}
+              </div>
+
+              <p className="flex items-start gap-2 text-[0.72rem] leading-relaxed text-muted-foreground">
+                <ShieldCheck
+                  className="mt-0.5 size-3.5 shrink-0 text-gold-strong"
+                  aria-hidden="true"
+                />
+                <span>
+                  Only sanitized conversation text is shared. API keys, tokens
+                  and internal prompts are excluded.
+                </span>
+              </p>
+
+              {/* Action buttons */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleCopyShare()}
+                  className="min-h-[40px] flex-1 bg-graphite text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-9 sm:flex-initial"
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="size-3.5 text-gold" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5 text-gold" /> Copy text
+                    </>
+                  )}
+                </Button>
+
+                {nativeShareAvailable ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleNativeShareFromModal()}
+                    className="min-h-[40px] text-xs sm:min-h-9"
+                  >
+                    <Share2 className="size-3.5" /> System share
+                  </Button>
+                ) : null}
+
+                <Button
+                  asChild
+                  size="sm"
+                  variant="outline"
+                  className="min-h-[40px] text-xs sm:min-h-9"
+                >
+                  <a
+                    href={buildMailtoShareHref(sharePayload)}
+                    onClick={() =>
+                      recordShareFootprint({
+                        method: 'email',
+                        scope: sharePayload.scope,
+                      })
+                    }
+                  >
+                    <Mail className="size-3.5" /> Email
+                  </a>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    downloadSanitizedShareText(sharePayload)
+                    toast.success('Downloaded sanitized text (.txt)')
+                  }}
+                  className="min-h-[40px] text-xs sm:min-h-9"
+                >
+                  <Download className="size-3.5" /> Download .txt
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

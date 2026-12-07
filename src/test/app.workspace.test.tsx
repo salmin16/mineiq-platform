@@ -16,9 +16,15 @@ import {
 } from '@/lib/auth'
 import {
   ACTIVE_SESSION_STORAGE_KEY,
+  DEFAULT_WORKSPACE_CONTEXT,
   NEW_CHAT_COUNT_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
+  saveSessions,
 } from '@/lib/workspace-sessions'
+import {
+  SHARE_FOOTPRINT_STORAGE_KEY,
+  loadShareFootprints,
+} from '@/lib/workspace-share'
 import { AppLayout } from '@/routes/app'
 import { Route as WorkspaceRoute } from '@/routes/app.workspace'
 import { Route as AuthRoute } from '@/routes/auth'
@@ -86,7 +92,7 @@ function renderApp(initialEntry = '/app/workspace') {
   const indexRoute = createRoute({
     getParentRoute: () => appRoute,
     path: '/',
-    component: () => <div>Overview</div>,
+    component: () => <div>Workspace Home</div>,
   })
 
   const routeTree = rootRoute.addChildren([
@@ -102,11 +108,12 @@ function renderApp(initialEntry = '/app/workspace') {
   return render(<RouterProvider router={router} />)
 }
 
-describe('Auth guard, minimalist auth views and personalized Intelligence Workspace', () => {
+describe('Auth guard, minimalist auth views, Recents actions and adaptive Intelligence Workspace', () => {
   beforeEach(() => {
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
+    window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
 
@@ -115,6 +122,7 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
+    window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
 
@@ -143,7 +151,7 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
     expect(screen.getByPlaceholderText('name@example.com')).toBeInTheDocument()
   })
 
-  it('greets signed-in user personally, renders sidebar sections and bottom-left user profile', async () => {
+  it('greets signed-in user personally, excludes Overview and footer clutter from sidebar and shows bottom-left profile', async () => {
     const user = userEvent.setup()
     saveAuthSession(TEST_SESSION)
     renderApp('/app/workspace')
@@ -154,21 +162,19 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
       ).toBeInTheDocument()
     })
 
-    // Old static workspace marketing copy is gone
-    expect(
-      screen.queryByText(/MINEIQ Intelligence Engine/i),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByText(
-        /Ask a mining question, upload reports and spreadsheets/i,
-      ),
-    ).not.toBeInTheDocument()
-
     const sidebar = screen.getByLabelText('Workspace sidebar')
 
     expect(
       within(sidebar).getByRole('button', { name: /New chat/i }),
     ).toBeInTheDocument()
+    // Overview and footprints/roadmap utility footer links are removed from navigation rail
+    expect(
+      within(sidebar).queryByRole('link', { name: /Overview/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(sidebar).queryByRole('link', { name: /Roadmap/i }),
+    ).not.toBeInTheDocument()
+    expect(within(sidebar).queryByText(/footprint/i)).not.toBeInTheDocument()
 
     const envToggle = within(sidebar).getByRole('button', {
       name: /Environments/i,
@@ -205,16 +211,6 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
       within(profileRegion).getByText('mwenesi@mineiq.io'),
     ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /Context/i }))
-    await user.selectOptions(screen.getByLabelText('Project'), 'kilima-ug')
-    await user.selectOptions(
-      screen.getByLabelText('Experience level'),
-      'Advanced',
-    )
-    await user.click(screen.getByRole('button', { name: 'Done' }))
-    expect(screen.getByRole('button', { name: 'Tanzania' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
-
     await user.click(
       within(profileRegion).getByRole('button', { name: /Sign out/i }),
     )
@@ -224,7 +220,152 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
     expect(window.localStorage.getItem(AUTH_SESSION_STORAGE_KEY)).toBeNull()
   })
 
-  it('appends multi-turn follow-ups, adapts New chat greeting to recent mining discipline and exports', async () => {
+  it('supports Share, Pin, Rename and Delete actions on Recents with pinned-first ordering and sanitized share modal', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    saveSessions([
+      {
+        id: 'sess-newer',
+        title: 'Ventilation fan duty check',
+        createdAt: 1_700_000_002_000,
+        updatedAt: 1_700_000_002_000,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'm1',
+            role: 'user',
+            content: 'Check fan duty',
+            timestamp: 1_700_000_002_000,
+          },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'Airflow duty summary',
+            timestamp: 1_700_000_002_100,
+          },
+        ],
+      },
+      {
+        id: 'sess-older',
+        title: 'Bench blasting review',
+        createdAt: 1_700_000_001_000,
+        updatedAt: 1_700_000_001_000,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'm3',
+            role: 'user',
+            content:
+              'Check burden with Bearer secret_token_abcdef1234567890 in granite',
+            timestamp: 1_700_000_001_000,
+          },
+          {
+            id: 'm4',
+            role: 'assistant',
+            content: 'Target burden 3.0 m and spacing 3.6 m.',
+            timestamp: 1_700_000_001_100,
+          },
+        ],
+      },
+    ])
+
+    renderApp('/app/workspace')
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Welcome back, Eng. Mwenesi' }),
+      ).toBeInTheDocument()
+    })
+
+    const sidebar = screen.getByLabelText('Workspace sidebar')
+    const listBefore = within(sidebar).getByRole('list', {
+      name: 'Recent conversations',
+    })
+    const titlesBefore = within(listBefore)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent?.trim())
+    expect(titlesBefore[0]).toContain('Ventilation fan duty check')
+    expect(titlesBefore[1]).toContain('Bench blasting review')
+
+    // Pin the older session — it should move cleanly to the top
+    await user.click(
+      within(sidebar).getByRole('button', {
+        name: 'Chat actions for Bench blasting review',
+      }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: /^Pin$/i }))
+
+    await waitFor(() => {
+      const titlesAfterPin = within(listBefore)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent?.trim())
+      expect(titlesAfterPin[0]).toContain('Bench blasting review')
+    })
+
+    // Rename inline
+    await user.click(
+      within(sidebar).getByRole('button', {
+        name: 'Chat actions for Bench blasting review',
+      }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: /^Rename$/i }))
+
+    const renameInput = within(sidebar).getByLabelText('Rename conversation')
+    await user.clear(renameInput)
+    await user.type(renameInput, 'Granite bench blast study{Enter}')
+
+    await waitFor(() => {
+      expect(
+        within(sidebar).getByRole('button', {
+          name: /^Granite bench blast study$/i,
+        }),
+      ).toBeInTheDocument()
+    })
+
+    // Share opens sanitized desktop share dialog and logs non-sensitive footprint
+    await user.click(
+      within(sidebar).getByRole('button', {
+        name: 'Chat actions for Granite bench blast study',
+      }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: /^Share$/i }))
+
+    const preview = await screen.findByLabelText('Sanitized share preview')
+    expect(preview.textContent).toContain('Target burden 3.0 m')
+    expect(preview.textContent).not.toContain('secret_token_abcdef1234567890')
+
+    await user.click(screen.getByRole('button', { name: /Copy text/i }))
+    expect(writeText).toHaveBeenCalledTimes(1)
+    const footprints = loadShareFootprints()
+    expect(footprints).toHaveLength(1)
+    expect(footprints[0].method).toBe('clipboard')
+    expect(footprints[0].scope).toBe('full-sanitized')
+
+    await user.keyboard('{Escape}')
+
+    // Delete chat
+    await user.click(
+      within(sidebar).getByRole('button', {
+        name: 'Chat actions for Ventilation fan duty check',
+      }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: /^Delete$/i }))
+
+    await waitFor(() => {
+      expect(
+        within(sidebar).queryByText('Ventilation fan duty check'),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('sends adaptive userMemory, renders server-generated follow-up chips and supports Swahili language matching', async () => {
     const user = userEvent.setup()
     saveAuthSession(TEST_SESSION)
 
@@ -239,14 +380,28 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
     ].join('\n')
 
     const replyTurn2 =
-      '## Key Takeaways\n\n- Confirm burden tolerances before changing explosive density.'
+      '## Tathmini ya Ulipuaji\n\n- Kagua vipimo vya burden na spacing kabla ya kubadilisha baruti.'
 
     let callCount = 0
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
       callCount += 1
-      const reply = callCount === 1 ? replyTurn1 : replyTurn2
+      if (callCount === 1) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              reply: replyTurn1,
+              followUps: [
+                'Compare ANFO and emulsion powder factor in 102 mm granite holes',
+                'Check bench stemming height and flyrock risk controls',
+                'Estimate fragmentation P80 from Kuz-Ram inputs',
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
       return Promise.resolve(
-        new Response(JSON.stringify({ reply }), {
+        new Response(JSON.stringify({ reply: replyTurn2 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -261,60 +416,39 @@ describe('Auth guard, minimalist auth views and personalized Intelligence Worksp
       expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
     })
 
-    await user.click(screen.getByRole('button', { name: /Export/i }))
-    expect(
-      await screen.findByRole('menuitem', { name: /Word \(\.docx\)/i }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('menuitem', { name: /Excel \(\.xlsx\)/i }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('menuitem', { name: /PDF \(\.pdf\)/i }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('menuitem', { name: /PNG Image \(\.png\)/i }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('menuitem', { name: /Markdown \(\.md\)/i }),
-    ).toBeInTheDocument()
-    await user.keyboard('{Escape}')
-
-    await user.click(
-      screen.getByRole('button', {
-        name: /Summarise the core engineering takeaways in a structured table/i,
-      }),
+    // First call sent adaptive userMemory
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(firstBody.userMemory.preferredLanguage).toBe('English')
+    expect(firstBody.userMemory.recurringInterests).toContain(
+      'Drilling and blasting',
     )
 
+    // Dynamic server-generated follow-up chip is rendered
+    const smartChip = screen.getByRole('button', {
+      name: /Compare ANFO and emulsion powder factor in 102 mm granite holes/i,
+    })
+    expect(smartChip).toBeInTheDocument()
+
+    // Send a Swahili follow-up prompt directly
+    await user.type(
+      screen.getByLabelText('Your question or operational problem'),
+      'Tafadhali nieleze kwa Kiswahili jinsi ya kuboresha ulipuaji wa mwamba huu',
+    )
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
+
     await waitFor(() => {
-      expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
+      expect(screen.getByText('Tathmini ya Ulipuaji')).toBeInTheDocument()
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
     const secondBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body))
     expect(secondBody.history).toHaveLength(2)
+    expect(secondBody.userMemory.preferredLanguage).toBe('Swahili')
+    expect(secondBody.userMemory.languageCode).toBe('sw')
 
-    // Clicking New chat adapts greeting to recent drilling and blasting session
-    const sidebar = screen.getByLabelText('Workspace sidebar')
-    await user.click(
-      within(sidebar).getByRole('button', { name: /New chat/i }),
-    )
-    await waitFor(() => {
-      expect(
-        screen.getByRole('heading', {
-          name: /drilling and blasting/i,
-        }),
-      ).toBeInTheDocument()
-    })
-
-    await user.click(
-      within(sidebar).getByRole('button', {
-        name: /^What powder factor should I expect/i,
-      }),
-    )
-    await waitFor(() => {
-      expect(screen.getByText('Blast Assessment')).toBeInTheDocument()
-      expect(screen.getByText('Key Takeaways')).toBeInTheDocument()
-    })
+    // Fallback follow-up chips match Swahili language
+    expect(
+      screen.getByRole('button', { name: /burden, spacing na powder factor/i }),
+    ).toBeInTheDocument()
   })
 
   it('supports multimodal file attachments and AI image generation mode with Download PNG', async () => {

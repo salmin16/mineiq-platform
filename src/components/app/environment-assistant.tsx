@@ -17,6 +17,8 @@ import { Textarea } from '@/components/ui/textarea'
 import type { EnvironmentId } from '@/config/environments'
 import { logActivity } from '@/lib/activity'
 import { getSupabaseFunctionHeaders, SUPABASE_URL } from '@/lib/supabase'
+import { buildAdaptiveUserMemory } from '@/lib/workspace-memory'
+import { loadSessions } from '@/lib/workspace-sessions'
 import { cn } from '@/lib/utils'
 
 export interface StarterPrompt {
@@ -99,6 +101,11 @@ export function EnvironmentAssistant({
       ? `Active environment context: ${contextNote}\n\nRequest: ${trimmed}`
       : trimmed
 
+    const userMemory = buildAdaptiveUserMemory({
+      currentPrompt: trimmed,
+      sessions: loadSessions(),
+    })
+
     try {
       const headers = getSupabaseFunctionHeaders()
 
@@ -114,6 +121,7 @@ export function EnvironmentAssistant({
           commodity: defaultCommodity,
           miningMethod: defaultMiningMethod,
           units: 'SI',
+          userMemory,
         }),
       })
 

@@ -42,9 +42,15 @@ import { SPECIALISTS } from '@/config/specialists'
 import { SAMPLE_PROJECTS } from '@/fixtures'
 import { logActivity } from '@/lib/activity'
 import { getUserDisplayProfile, useAuth } from '@/lib/auth'
-import { KIND_LABEL, analyseQuery, type IntakeResult } from '@/lib/intake'
+import { KIND_LABEL, analyseQuery } from '@/lib/intake'
 import { SUPABASE_URL, getSupabaseFunctionHeaders } from '@/lib/supabase'
 import { buildWorkspaceGreeting } from '@/lib/workspace-greetings'
+import {
+  buildAdaptiveUserMemory,
+  buildDynamicFollowUpPrompts,
+  detectPreferredLanguage,
+  detectRecurringMiningInterests,
+} from '@/lib/workspace-memory'
 import {
   ACCEPTED_FILE_INPUT,
   MAX_ATTACHMENTS,
@@ -124,39 +130,6 @@ function getAttachmentIcon(kind: AttachmentKind) {
     case 'text':
       return FileText
   }
-}
-
-function buildFollowUpPrompts(
-  result: IntakeResult,
-  jurisdiction: string | null,
-): string[] {
-  if (result.edse) {
-    return [
-      'List the top field measurements and site logs to collect first',
-      'Compare short-term containment and permanent engineering options in a table',
-      'Outline safety verification checks before implementing changes',
-    ]
-  }
-  if (result.kind === 'calculation') {
-    return [
-      'Show a compact sensitivity table across typical SI parameter ranges',
-      'List the key engineering assumptions and validity limits to check',
-      'Explain how field measurements are reconciled against this design estimate',
-    ]
-  }
-  if (result.kind === 'regulatory') {
-    const place = jurisdiction ? ` in ${jurisdiction}` : ''
-    return [
-      `Outline the primary permitting stages and statutory authorities${place}`,
-      'Summarise core environmental, safety and reporting obligations',
-      'Provide a document checklist typically required for regulatory review',
-    ]
-  }
-  return [
-    'Summarise the core engineering takeaways in a structured table',
-    'Compare practical implementation options and operational trade-offs',
-    'Highlight critical assumptions and site inputs that would refine this brief',
-  ]
 }
 
 export function WorkspacePage() {
@@ -428,6 +401,12 @@ export function WorkspacePage() {
         to: '/app/workspace',
       })
 
+      const userMemory = buildAdaptiveUserMemory({
+        currentPrompt: text,
+        sessions: existingSessions,
+        activeSessionId: targetSession.id,
+      })
+
       try {
         const res = await fetch(`${SUPABASE_URL}/functions/v1/mineiq-analyse`, {
           method: 'POST',
@@ -453,12 +432,14 @@ export function WorkspacePage() {
             edseRequired: intake.edse,
             safetyCritical: intake.safetyCritical,
             missingEvidence: missing,
+            userMemory,
           }),
         })
 
         const rawTextRes = await res.text()
         let data: {
           reply?: string
+          followUps?: unknown
           images?: GeneratedImage[]
           error?: string
           message?: string
@@ -490,6 +471,16 @@ export function WorkspacePage() {
               )
             : []
 
+          const serverFollowUps = Array.isArray(data?.followUps)
+            ? data.followUps
+                .filter(
+                  (item): item is string =>
+                    typeof item === 'string' && item.trim().length > 0,
+                )
+                .map((item) => item.trim().slice(0, 150))
+                .slice(0, 3)
+            : []
+
           const replyText =
             String(data?.reply || '').trim() ||
             (validImages.length > 0
@@ -504,6 +495,7 @@ export function WorkspacePage() {
             safetyCritical: intake.safetyCritical,
             jurisdiction,
             images: validImages.length > 0 ? validImages : undefined,
+            followUps: serverFollowUps.length > 0 ? serverFollowUps : undefined,
           }
 
           const latest =
@@ -634,7 +626,19 @@ export function WorkspacePage() {
     return null
   }, [messages])
 
+  const lastMessage =
+    messages.length > 0 ? messages[messages.length - 1] : null
+
   const followUps = useMemo(() => {
+    if (
+      lastMessage &&
+      lastMessage.role === 'assistant' &&
+      !lastMessage.error &&
+      lastMessage.followUps &&
+      lastMessage.followUps.length > 0
+    ) {
+      return lastMessage.followUps
+    }
     if (!latestUserMessage) return []
     const intake = analyseQuery(
       latestUserMessage.content,
@@ -644,11 +648,33 @@ export function WorkspacePage() {
       (p) => p.id === context.project,
     )
     const jurisdiction = intake.jurisdiction ?? selectedProject?.country ?? null
-    return buildFollowUpPrompts(intake, jurisdiction)
-  }, [latestUserMessage, context.specialist, context.project])
+    const detectedLanguage = detectPreferredLanguage(
+      latestUserMessage.content,
+      sessions,
+    )
+    const recurringInterests = detectRecurringMiningInterests(
+      sessions,
+      latestUserMessage.content,
+    )
+    return buildDynamicFollowUpPrompts({
+      userPrompt: latestUserMessage.content,
+      assistantReply:
+        lastMessage && lastMessage.role === 'assistant' && !lastMessage.error
+          ? lastMessage.content
+          : undefined,
+      intake,
+      jurisdiction,
+      languageCode: detectedLanguage.code,
+      recurringInterests,
+    })
+  }, [
+    lastMessage,
+    latestUserMessage,
+    context.specialist,
+    context.project,
+    sessions,
+  ])
 
-  const lastMessage =
-    messages.length > 0 ? messages[messages.length - 1] : null
   const showFollowUps =
     Boolean(
       lastMessage && lastMessage.role === 'assistant' && !lastMessage.error,
@@ -1129,7 +1155,7 @@ function AssistantMessageCard({
                     key={pill}
                     type="button"
                     onClick={() => onFollowUp(pill)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:border-gold/60 hover:bg-gold-soft/35 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                    className="inline-flex min-h-[38px] max-w-full items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5 text-left text-xs leading-snug text-foreground/85 transition-colors hover:border-gold/60 hover:bg-gold-soft/35 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-0"
                   >
                     <Sparkles
                       className="size-3 shrink-0 text-gold-strong"

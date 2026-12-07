@@ -119,7 +119,7 @@ export function AppLayout() {
       ? 'Intelligence Workspace'
       : pathname.startsWith('/app/roadmap')
         ? 'Product roadmap'
-        : 'Overview')
+        : 'Intelligence Workspace')
 
   return (
     <div className="flex min-h-[100dvh] overflow-x-clip bg-background">

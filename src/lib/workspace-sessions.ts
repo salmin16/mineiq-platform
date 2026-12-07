@@ -59,6 +59,7 @@ export interface ChatMessage {
   error?: boolean
   attachments?: ChatAttachmentMeta[]
   images?: GeneratedImage[]
+  followUps?: string[]
 }
 
 export interface ConversationSession {
@@ -66,6 +67,8 @@ export interface ConversationSession {
   title: string
   createdAt: number
   updatedAt: number
+  pinned?: boolean
+  pinnedAt?: number
   context: WorkspaceContextSnapshot
   messages: ChatMessage[]
 }
@@ -137,7 +140,16 @@ function isValidSession(value: unknown): value is ConversationSession {
 export function sortSessions(
   sessions: ConversationSession[],
 ): ConversationSession[] {
-  return [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)
+  return [...sessions].sort((a, b) => {
+    const aPinned = Boolean(a.pinned)
+    const bPinned = Boolean(b.pinned)
+    if (aPinned !== bPinned) return aPinned ? -1 : 1
+    if (aPinned && bPinned) {
+      const pinDiff = (b.pinnedAt ?? b.updatedAt) - (a.pinnedAt ?? a.updatedAt)
+      if (pinDiff !== 0) return pinDiff
+    }
+    return b.updatedAt - a.updatedAt
+  })
 }
 
 export function loadSessions(): ConversationSession[] {
@@ -302,9 +314,56 @@ const noopSubscribe = () => () => {}
 
 export function upsertWorkspaceSession(session: ConversationSession): void {
   const existing = loadSessions()
+  const prev = existing.find((s) => s.id === session.id)
+  const merged: ConversationSession = prev
+    ? {
+        ...session,
+        pinned: session.pinned ?? prev.pinned,
+        pinnedAt: session.pinnedAt ?? prev.pinnedAt,
+      }
+    : session
   const filtered = existing.filter((s) => s.id !== session.id)
-  saveSessions([session, ...filtered])
+  saveSessions([merged, ...filtered])
   emitStoreChange()
+}
+
+export function togglePinWorkspaceSession(id: string): boolean {
+  const existing = loadSessions()
+  let nextPinned = false
+  const updated = existing.map((session) => {
+    if (session.id !== id) return session
+    nextPinned = !session.pinned
+    return {
+      ...session,
+      pinned: nextPinned,
+      pinnedAt: nextPinned ? Date.now() : undefined,
+    }
+  })
+  saveSessions(updated)
+  emitStoreChange()
+  return nextPinned
+}
+
+export function renameWorkspaceSession(
+  id: string,
+  nextTitle: string,
+): ConversationSession | null {
+  const cleaned = nextTitle.replace(/\s+/g, ' ').trim().slice(0, 120)
+  if (!cleaned) return null
+  const existing = loadSessions()
+  let renamed: ConversationSession | null = null
+  const updated = existing.map((session) => {
+    if (session.id !== id) return session
+    renamed = {
+      ...session,
+      title: cleaned,
+    }
+    return renamed
+  })
+  if (!renamed) return null
+  saveSessions(updated)
+  emitStoreChange()
+  return renamed
 }
 
 export function deleteWorkspaceSession(id: string): void {

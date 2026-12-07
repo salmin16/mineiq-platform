@@ -25,6 +25,15 @@ interface AttachmentInput {
   extractedText?: string;
 }
 
+interface UserMemoryInput {
+  preferredLanguage?: string;
+  languageCode?: string;
+  bilingualMiningMix?: boolean;
+  communicationTone?: string;
+  recurringInterests?: string[];
+  recentSessionSummaries?: string[];
+}
+
 type GeminiPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } };
@@ -43,6 +52,60 @@ const MAX_HISTORY_TURNS = 24;
 const MAX_TURN_CHARS = 8000;
 const MAX_ATTACHMENTS = 5;
 const MAX_EXTRACTED_CHARS = 35000;
+const MAX_MEMORY_ITEMS = 4;
+const MAX_MEMORY_ITEM_CHARS = 180;
+
+function cleanMemoryString(value: unknown, maxLen: number): string {
+  if (typeof value !== "string") return "";
+  return value.replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+function buildAdaptiveMemoryBlock(rawMemory: unknown): string {
+  if (!rawMemory || typeof rawMemory !== "object") return "";
+  const memory = rawMemory as UserMemoryInput;
+  const lines: string[] = [];
+
+  const preferredLanguage = cleanMemoryString(memory.preferredLanguage, 40);
+  const communicationTone = cleanMemoryString(memory.communicationTone, 100);
+  const interests = Array.isArray(memory.recurringInterests)
+    ? memory.recurringInterests
+        .map((item) => cleanMemoryString(item, 80))
+        .filter(Boolean)
+        .slice(0, MAX_MEMORY_ITEMS)
+    : [];
+  const summaries = Array.isArray(memory.recentSessionSummaries)
+    ? memory.recentSessionSummaries
+        .map((item) => cleanMemoryString(item, MAX_MEMORY_ITEM_CHARS))
+        .filter(Boolean)
+        .slice(0, MAX_MEMORY_ITEMS)
+    : [];
+
+  if (preferredLanguage) {
+    const bilingualNote = memory.bilingualMiningMix
+      ? " (keep internationally recognized SI units, equations, and standard mining engineering terms clear alongside natural phrasing)"
+      : "";
+    lines.push(
+      `User Active Language: ${preferredLanguage}${bilingualNote} — reply naturally and fluently in this language unless the user explicitly asks for another language.`,
+    );
+  }
+  if (communicationTone) {
+    lines.push(
+      `User Communication Style: ${communicationTone} — match this conversational tone and pacing while maintaining rigorous mining engineering accuracy and professional standards.`,
+    );
+  }
+  if (interests.length > 0) {
+    lines.push(`Recurring Mining Focus Areas: ${interests.join("; ")}`);
+  }
+  if (summaries.length > 0) {
+    lines.push(
+      `Recent Sanitized Session Context (use silently for continuity without reciting raw metadata):\n- ${summaries.join("\n- ")}`,
+    );
+  }
+
+  return lines.length > 0
+    ? `\nAdaptive User Memory and Communication Profile:\n${lines.join("\n")}`
+    : "";
+}
 
 function buildSystemPrompt(payload: {
   environment?: string;
@@ -57,6 +120,7 @@ function buildSystemPrompt(payload: {
   safetyCritical?: boolean;
   missingEvidence?: string[];
   mode?: "text" | "image";
+  userMemory?: UserMemoryInput;
 }) {
   const env = payload.environment || "Central Intelligence Workspace";
   const specialist = payload.specialist || "Automatic Specialist Routing";
@@ -88,6 +152,8 @@ function buildSystemPrompt(payload: {
     );
   }
 
+  const memoryBlock = buildAdaptiveMemoryBlock(payload.userMemory);
+
   return `
 You are MINEIQ — The Complete Mining Intelligence Ecosystem (Learn. Analyse. Engineer. Solve. Innovate).
 Active Environment: ${env}
@@ -97,15 +163,56 @@ Measurement Units: ${units} (do not silently mix units).
 Project Jurisdiction: ${payload.jurisdiction || "Not specified — ask if regulatory and licensing rules materially affect the answer; never assume user location is the project jurisdiction."}
 Commodity: ${payload.commodity || "Not specified"}
 Mining Method: ${payload.miningMethod || "Not specified"}
-${extraContext.length > 0 ? extraContext.join("\n") : ""}
+${extraContext.length > 0 ? extraContext.join("\n") : ""}${memoryBlock}
 
 Non-negotiable rules:
 1. Distinguish verified facts, general principles, engineering interpretation, assumptions, estimates, and missing information. Never fabricate citations, regulations, or market prices.
 2. Never assume a single country's laws apply unless stated for the project jurisdiction.
 3. For operational or engineering problems, apply EDSE: state problem definition, known evidence, missing critical inputs, root-cause hypotheses (Confirmed, Probable, Possible, Ruled out, or Unsupported), practical options with trade-offs, and safety and compliance notes.
 4. For high-risk engineering topics (blasting, ground support, hoisting, ventilation, tailings, and hazardous chemicals), require qualified professional review and site-specific verification before operational execution.
-5. Keep tone clear, structured, and practical. Use "and" rather than "&" in headings and prose. Maintain continuity with prior conversation turns when conversation history is provided, and carefully analyse attached documents, spreadsheets, PDFs, or images when supplied.
+5. Keep tone clear, structured, and practical. Match the user's language (such as Swahili or English) and conversational tone naturally without sacrificing engineering rigour. Use "and" rather than "&" in English headings and prose. Maintain continuity with prior conversation turns when conversation history is provided, and carefully analyse attached documents, spreadsheets, PDFs, or images when supplied.
+6. At the very end of your response, append exactly one machine-readable tag containing a valid JSON array of 3 concise, high-value follow-up questions tailored specifically to this discussion and written in the user's active language (each under 120 characters, no markdown code fences, nothing after the closing tag):
+<mineiq_followups>["Follow-up 1", "Follow-up 2", "Follow-up 3"]</mineiq_followups>
 `.trim();
+}
+
+function extractFollowUpsAndCleanText(rawText: string): {
+  cleanedText: string;
+  followUps: string[];
+} {
+  let followUps: string[] = [];
+  const tagMatch = rawText.match(
+    /<mineiq_followups>([\s\S]*?)<\/mineiq_followups>/i,
+  );
+
+  if (tagMatch && tagMatch[1]) {
+    try {
+      const parsed: unknown = JSON.parse(tagMatch[1].trim());
+      if (Array.isArray(parsed)) {
+        const seen = new Set<string>();
+        followUps = parsed
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.replace(/\s+/g, " ").trim().slice(0, 150))
+          .filter((item) => {
+            if (item.length < 8) return false;
+            const key = item.toLowerCase();
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          })
+          .slice(0, 3);
+      }
+    } catch {
+      followUps = [];
+    }
+  }
+
+  const cleanedText = rawText
+    .replace(/<mineiq_followups>[\s\S]*?<\/mineiq_followups>/gi, "")
+    .replace(/<mineiq_followups>[\s\S]*$/gi, "")
+    .trim();
+
+  return { cleanedText, followUps };
 }
 
 function buildCurrentUserParts(prompt: string, rawAttachments: unknown): GeminiPart[] {
@@ -293,13 +400,22 @@ serve(async (req) => {
       }
     }
 
+    const combinedText = textSegments.join("\n\n").trim();
+    const { cleanedText, followUps } = extractFollowUpsAndCleanText(combinedText);
+
     const reply =
-      textSegments.join("\n\n").trim() ||
+      cleanedText ||
       (images.length > 0
         ? "Generated visual ready below. Review labels and engineering assumptions before operational use."
         : "No response text returned.");
 
-    const payload = isImageMode || images.length > 0 ? { reply, images } : { reply };
+    const payload: Record<string, unknown> = { reply };
+    if (followUps.length > 0) {
+      payload.followUps = followUps;
+    }
+    if (isImageMode || images.length > 0) {
+      payload.images = images;
+    }
 
     return new Response(JSON.stringify(payload), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
