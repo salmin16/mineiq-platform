@@ -69,6 +69,7 @@ import { SAMPLE_PROJECTS } from '@/fixtures'
 import { logActivity } from '@/lib/activity'
 import { getUserDisplayProfile, useAuth } from '@/lib/auth'
 import { KIND_LABEL, analyseQuery } from '@/lib/intake'
+import { normalizeLatexText } from '@/lib/latex-text'
 import {
   buildCleanShareExcerpt,
   prepareSharedTurnSnapshotSync,
@@ -1475,7 +1476,7 @@ function UserMessageTurn({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(message.content)
+      await navigator.clipboard.writeText(normalizeLatexText(message.content))
       setCopied(true)
       toast.success('Question copied to clipboard')
       if (copyTimerRef.current !== null) {
@@ -1662,7 +1663,7 @@ function AssistantMessageCard({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(message.content)
+      await navigator.clipboard.writeText(normalizeLatexText(message.content))
       setCopied(true)
       toast.success('Synthesis copied to clipboard')
       if (copyTimerRef.current !== null) {

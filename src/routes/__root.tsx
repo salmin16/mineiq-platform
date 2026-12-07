@@ -5,6 +5,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { NotFoundPage } from '@/components/error-pages'
 
+import 'katex/dist/katex.min.css'
 import '../styles.css'
 
 const siteName = 'MINEIQ — The Complete Mining Intelligence Ecosystem'

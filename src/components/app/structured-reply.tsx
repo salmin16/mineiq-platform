@@ -1,4 +1,10 @@
-import { Fragment } from 'react'
+import type { ComponentPropsWithoutRef } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+
+import { normalizeLatexText, normalizeMathDelimiters } from '@/lib/latex-text'
 
 export type Block =
   | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
@@ -11,7 +17,7 @@ export type Block =
   | { type: 'paragraph'; text: string }
 
 export function stripInlineMarkdown(text: string): string {
-  return text
+  return normalizeLatexText(text)
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
@@ -32,8 +38,8 @@ function isTableSeparator(line: string): boolean {
   )
 }
 
-export function parseStructuredReply(input: string): Block[] {
-  const normalizedInput = input
+function normalizeBreaks(input: string): string {
+  return input
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((line) => {
@@ -41,6 +47,10 @@ export function parseStructuredReply(input: string): Block[] {
       return line.replace(/<br\s*\/?>/gi, isTableLine ? '; ' : '\n')
     })
     .join('\n')
+}
+
+export function parseStructuredReply(input: string): Block[] {
+  const normalizedInput = normalizeBreaks(input)
   const lines = normalizedInput.split('\n')
   const blocks: Block[] = []
   let i = 0
@@ -207,210 +217,163 @@ export function parseStructuredReply(input: string): Block[] {
   return blocks
 }
 
-function renderInline(text: string): React.ReactNode {
-  // Matches `code`, **bold**, __bold__, or *italic*
-  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*\n]+\*)/g
-  const parts: React.ReactNode[] = []
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index))
-    }
-    const token = match[0]
-    const key = `${match.index}-${token.length}`
-    if (token.startsWith('`') && token.endsWith('`')) {
-      parts.push(
-        <code
-          key={key}
-          className="rounded bg-muted px-1.5 py-0.5 font-data text-[0.82em] text-foreground"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      )
-    } else if (
-      (token.startsWith('**') && token.endsWith('**')) ||
-      (token.startsWith('__') && token.endsWith('__'))
-    ) {
-      parts.push(
-        <strong key={key} className="font-semibold text-foreground">
-          {token.slice(2, -2)}
-        </strong>,
-      )
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      parts.push(
-        <em key={key} className="italic">
-          {token.slice(1, -1)}
-        </em>,
-      )
-    }
-    lastIndex = match.index + token.length
+function isSafeLinkHref(href: string | undefined): boolean {
+  if (!href) return false
+  const trimmed = href.trim()
+  if (trimmed.startsWith('/')) return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
   }
+}
 
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex))
-  }
+const REMARK_PLUGINS = [remarkGfm, remarkMath]
+const REHYPE_PLUGINS = [
+  [
+    rehypeKatex,
+    {
+      throwOnError: false,
+      strict: false,
+      trust: false,
+    },
+  ],
+] as unknown as ComponentPropsWithoutRef<typeof ReactMarkdown>['rehypePlugins']
 
-  return parts.map((node, idx) => <Fragment key={idx}>{node}</Fragment>)
+const MARKDOWN_COMPONENTS: Components = {
+  h1: ({ children }) => (
+    <h3 className="mt-6 border-b border-border/70 pb-1.5 font-display text-lg font-medium text-foreground first:mt-0">
+      {children}
+    </h3>
+  ),
+  h2: ({ children }) => (
+    <h3 className="mt-6 border-b border-border/70 pb-1.5 font-display text-lg font-medium text-foreground first:mt-0">
+      {children}
+    </h3>
+  ),
+  h3: ({ children }) => (
+    <h4 className="mt-4 font-sans text-[0.95rem] font-semibold tracking-normal text-foreground first:mt-0">
+      {children}
+    </h4>
+  ),
+  h4: ({ children }) => (
+    <p className="eyebrow mt-3 text-gold-strong first:mt-0">{children}</p>
+  ),
+  h5: ({ children }) => (
+    <p className="eyebrow mt-3 text-gold-strong first:mt-0">{children}</p>
+  ),
+  h6: ({ children }) => (
+    <p className="eyebrow mt-3 text-gold-strong first:mt-0">{children}</p>
+  ),
+  p: ({ children }) => (
+    <p className="text-[0.935rem] leading-relaxed text-foreground/90">
+      {children}
+    </p>
+  ),
+  strong: ({ children }) => (
+    <strong className="font-semibold text-foreground">{children}</strong>
+  ),
+  em: ({ children }) => <em className="italic">{children}</em>,
+  ul: ({ children }) => (
+    <ul className="list-disc space-y-2 pl-5 text-[0.935rem] leading-relaxed text-foreground/90 marker:text-gold-strong">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="list-decimal space-y-2.5 pl-5 text-[0.935rem] leading-relaxed text-foreground/90 marker:font-data marker:text-xs marker:font-medium marker:text-gold-strong">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => <li className="min-w-0 pl-0.5">{children}</li>,
+  blockquote: ({ children }) => (
+    <blockquote className="space-y-1.5 rounded-r-md border-l-2 border-gold bg-gold-soft/45 px-4 py-3 text-sm leading-relaxed text-foreground/90">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-4 border-border" />,
+  table: ({ children }) => (
+    <div className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-card">
+      <table className="w-full min-w-[24rem] border-collapse text-left text-sm">
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({ children }) => (
+    <thead className="border-b border-border bg-muted/60 text-xs text-muted-foreground">
+      {children}
+    </thead>
+  ),
+  tbody: ({ children }) => (
+    <tbody className="divide-y divide-border text-[0.85rem] leading-relaxed text-foreground/90 tabular">
+      {children}
+    </tbody>
+  ),
+  tr: ({ children }) => <tr className="hover:bg-muted/30">{children}</tr>,
+  th: ({ children }) => (
+    <th scope="col" className="px-3.5 py-2.5 font-semibold text-foreground">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="px-3.5 py-2.5 align-top">{children}</td>
+  ),
+  pre: ({ children }) => (
+    <div className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-graphite p-3.5 text-graphite-foreground sm:p-4 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+      <pre className="font-data text-xs leading-relaxed">{children}</pre>
+    </div>
+  ),
+  code: ({ className, children, ...props }) => {
+    const isCodeBlock = Boolean(className && /language-/.test(className))
+    if (isCodeBlock) {
+      return (
+        <code className={className} {...props}>
+          {children}
+        </code>
+      )
+    }
+    return (
+      <code
+        className="rounded bg-muted px-1.5 py-0.5 font-data text-[0.82em] text-foreground"
+        {...props}
+      >
+        {children}
+      </code>
+    )
+  },
+  a: ({ href, children }) => {
+    if (!isSafeLinkHref(href)) {
+      return <span>{children}</span>
+    }
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-gold-strong underline decoration-gold/60 underline-offset-2 hover:text-foreground"
+      >
+        {children}
+      </a>
+    )
+  },
 }
 
 /**
- * Renders structured markdown responses (headings, bold, italic, inline code,
- * fenced code blocks, bullet and numbered lists, blockquotes, horizontal rules
- * and tables) cleanly without raw markdown characters.
+ * Renders structured Markdown responses with GFM tables and KaTeX inline/display
+ * math ($...$ and $$...$$) safely (throwOnError: false, trust: false, no raw HTML).
  */
 export function StructuredReply({ text }: { text: string }) {
-  const blocks = parseStructuredReply(text)
+  const prepared = normalizeMathDelimiters(normalizeBreaks(text))
 
   return (
-    <div className="min-w-0 space-y-4 break-words">
-      {blocks.map((block, index) => {
-        switch (block.type) {
-          case 'heading': {
-            if (block.level === 1 || block.level === 2) {
-              return (
-                <h3
-                  key={index}
-                  className="mt-6 border-b border-border/70 pb-1.5 font-display text-lg font-medium text-foreground first:mt-0"
-                >
-                  {renderInline(block.text)}
-                </h3>
-              )
-            }
-            if (block.level === 3) {
-              return (
-                <h4
-                  key={index}
-                  className="mt-4 font-sans text-[0.95rem] font-semibold tracking-normal text-foreground first:mt-0"
-                >
-                  {renderInline(block.text)}
-                </h4>
-              )
-            }
-            return (
-              <p
-                key={index}
-                className="eyebrow mt-3 text-gold-strong first:mt-0"
-              >
-                {renderInline(block.text)}
-              </p>
-            )
-          }
-
-          case 'ul':
-            return (
-              <ul
-                key={index}
-                className="space-y-2 text-[0.935rem] leading-relaxed text-foreground/90"
-              >
-                {block.items.map((item, idx) => (
-                  <li key={idx} className="flex gap-2.5">
-                    <span
-                      aria-hidden="true"
-                      className="mt-2.5 size-1.5 shrink-0 rounded-full bg-gold"
-                    />
-                    <span className="min-w-0 flex-1">{renderInline(item)}</span>
-                  </li>
-                ))}
-              </ul>
-            )
-
-          case 'ol':
-            return (
-              <ol
-                key={index}
-                className="space-y-2.5 text-[0.935rem] leading-relaxed text-foreground/90"
-              >
-                {block.items.map((item, idx) => (
-                  <li key={idx} className="flex gap-3">
-                    <span className="mt-0.5 shrink-0 font-data text-xs font-medium text-gold-strong tabular">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span className="min-w-0 flex-1">{renderInline(item)}</span>
-                  </li>
-                ))}
-              </ol>
-            )
-
-          case 'table':
-            return (
-              <div
-                key={index}
-                className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-card"
-              >
-                <table className="w-full min-w-[24rem] border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-border bg-muted/60 text-xs text-muted-foreground">
-                      {block.headers.map((header, idx) => (
-                        <th
-                          key={idx}
-                          scope="col"
-                          className="px-3.5 py-2.5 font-semibold text-foreground"
-                        >
-                          {renderInline(header)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border text-[0.85rem] leading-relaxed text-foreground/90 tabular">
-                    {block.rows.map((row, rIdx) => (
-                      <tr key={rIdx} className="hover:bg-muted/30">
-                        {row.map((cell, cIdx) => (
-                          <td key={cIdx} className="px-3.5 py-2.5 align-top">
-                            {renderInline(cell)}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )
-
-          case 'blockquote':
-            return (
-              <blockquote
-                key={index}
-                className="rounded-r-md border-l-2 border-gold bg-gold-soft/45 px-4 py-3 text-sm leading-relaxed text-foreground/90"
-              >
-                {block.lines.map((line, idx) => (
-                  <p key={idx} className={idx > 0 ? 'mt-1.5' : undefined}>
-                    {renderInline(line)}
-                  </p>
-                ))}
-              </blockquote>
-            )
-
-          case 'code':
-            return (
-              <div
-                key={index}
-                className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-graphite p-3.5 text-graphite-foreground sm:p-4"
-              >
-                {block.language ? (
-                  <p className="eyebrow mb-2 text-gold">{block.language}</p>
-                ) : null}
-                <pre className="font-data text-xs leading-relaxed">
-                  <code>{block.content}</code>
-                </pre>
-              </div>
-            )
-
-          case 'hr':
-            return <hr key={index} className="my-4 border-border" />
-
-          case 'paragraph':
-            return (
-              <p
-                key={index}
-                className="text-[0.935rem] leading-relaxed text-foreground/90"
-              >
-                {renderInline(block.text)}
-              </p>
-            )
-        }
-      })}
+    <div className="mineiq-prose min-w-0 space-y-4 break-words">
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={MARKDOWN_COMPONENTS}
+      >
+        {prepared}
+      </ReactMarkdown>
     </div>
   )
 }

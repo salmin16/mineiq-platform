@@ -189,3 +189,28 @@ code {
     transform: translateY(0);
   }
 }
+
+/* KaTeX engineering formula typography and mobile-safe horizontal scrolling */
+.mineiq-prose .katex {
+  font-size: 1.03em;
+  color: inherit;
+}
+
+.mineiq-prose .katex-display {
+  display: block;
+  max-width: 100%;
+  margin: 0.9rem 0;
+  padding: 0.75rem 0.95rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
+  background-color: color-mix(in oklch, var(--muted) 38%, transparent);
+}
+
+.mineiq-prose .katex-display > .katex {
+  display: inline-block;
+  min-width: max-content;
+  text-align: center;
+}

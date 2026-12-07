@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea'
 import type { EnvironmentId } from '@/config/environments'
 import { normalizeWorkspaceEnvironment } from '@/config/workspace-environments'
 import { logActivity } from '@/lib/activity'
+import { normalizeLatexText } from '@/lib/latex-text'
 import { getSupabaseFunctionHeaders, SUPABASE_URL } from '@/lib/supabase'
 import { buildAdaptiveUserMemory } from '@/lib/workspace-memory'
 import { loadSessions } from '@/lib/workspace-sessions'
@@ -189,7 +190,7 @@ export function EnvironmentAssistant({
   const handleCopy = async () => {
     if (!reply) return
     try {
-      await navigator.clipboard.writeText(reply)
+      await navigator.clipboard.writeText(normalizeLatexText(reply))
       setCopied(true)
       toast.success('Synthesis copied to clipboard')
       if (copyTimerRef.current !== null) {

@@ -1,3 +1,4 @@
+import { normalizeLatexText } from '@/lib/latex-text'
 import type { ConversationSession } from '@/lib/workspace-sessions'
 
 export const SHARE_FOOTPRINT_STORAGE_KEY = 'mineiq.security.shareFootprint.v1'
@@ -122,7 +123,7 @@ export function sanitizeSharedText(raw: string): string {
  * for share titles, modal preview excerpts and native navigator.share descriptions.
  */
 export function sanitizeSharePlainText(raw: string): string {
-  return sanitizeSharedText(raw)
+  return normalizeLatexText(sanitizeSharedText(raw))
     .replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')

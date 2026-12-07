@@ -1,3 +1,4 @@
+import { normalizeLatexText } from '@/lib/latex-text'
 import type { SupportedLanguageCode } from '@/lib/workspace-memory'
 
 export interface BrowserSpeechRecognitionAlternative {
@@ -133,9 +134,12 @@ export function formatSpeechErrorMessage(errorCode: string): string | null {
  * Strips Markdown syntax into clean, natural spoken prose for text-to-speech playback.
  */
 export function markdownToSpokenText(markdown: string): string {
-  const withoutTags = markdown
-    .replace(/<mineiq_followups>[\s\S]*?<\/mineiq_followups>/gi, '')
-    .replace(/\r\n/g, '\n')
+  const withoutTags = normalizeLatexText(
+    markdown
+      .replace(/<mineiq_followups>[\s\S]*?<\/mineiq_followups>/gi, '')
+      .replace(/\r\n/g, '\n'),
+    { forSpeech: true },
+  )
 
   const lines = withoutTags.split('\n')
   const spokenLines: string[] = []
