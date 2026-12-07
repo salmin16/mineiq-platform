@@ -1201,7 +1201,18 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(cancelMock).toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Listen' })).toBeInTheDocument()
 
-    // Test Copy directional label, Good/Bad response directional labels, and More (...) menu
+    // Verify follow-up suggestion cards are rendered ABOVE the response action bar
+    const followUpsContainer = screen.getByLabelText('Follow-up suggestions')
+    const actionBar = screen.getByRole('toolbar', { name: 'Response actions' })
+    expect(
+      followUpsContainer.compareDocumentPosition(actionBar) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      within(actionBar).getByRole('button', { name: 'Share' }),
+    ).toBeInTheDocument()
+
+    // Test Copy, icon-only Good/Bad response toggle (no bulky text pills), and More (...) menu
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
@@ -1214,15 +1225,31 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     )
     expect(screen.getByText('Copied')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Good response' }))
-    expect(screen.getByText('Good response recorded')).toBeInTheDocument()
+    const goodBtn = screen.getByRole('button', { name: 'Good response' })
+    const badBtn = screen.getByRole('button', { name: 'Bad response' })
+    expect(goodBtn).toHaveAttribute('title', 'Good response')
+    expect(badBtn).toHaveAttribute('title', 'Bad response')
+    expect(goodBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(badBtn).toHaveAttribute('aria-pressed', 'false')
 
-    await user.click(screen.getByRole('button', { name: 'Bad response' }))
-    expect(screen.getByText('Bad response recorded')).toBeInTheDocument()
+    await user.click(goodBtn)
+    expect(goodBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(badBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(goodBtn.className).toContain('text-gold-strong')
+    expect(screen.queryByText('Good response recorded')).not.toBeInTheDocument()
+
+    await user.click(badBtn)
+    expect(badBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(goodBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(badBtn.className).toContain('text-destructive')
+    expect(screen.queryByText('Bad response recorded')).not.toBeInTheDocument()
+
+    // Clicking active Bad response again clears selection cleanly
+    await user.click(badBtn)
+    expect(badBtn).toHaveAttribute('aria-pressed', 'false')
 
     // Open More (...) popover -> Export formats
     await user.click(screen.getByRole('button', { name: 'More options' }))
-    expect(screen.getByText('More options')).toBeInTheDocument()
     await user.click(await screen.findByRole('menuitem', { name: /^Export$/i }))
     expect(
       await screen.findByRole('menuitem', { name: /Word \(\.docx\)/i }),

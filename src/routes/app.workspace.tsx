@@ -7,6 +7,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  CornerDownLeft,
   Download,
   FileCode2,
   FileImage,
@@ -76,7 +77,10 @@ import {
   findLibraryAssetById,
   libraryAssetToPendingAttachment,
 } from '@/lib/workspace-library'
-import { isMobileSharePreferred } from '@/lib/workspace-share'
+import {
+  isMobileSharePreferred,
+  sanitizeSharedText,
+} from '@/lib/workspace-share'
 import {
   buildAdaptiveUserMemory,
   buildDynamicFollowUpPrompts,
@@ -591,7 +595,13 @@ export function WorkspacePage() {
                   (item): item is string =>
                     typeof item === 'string' && item.trim().length > 0,
                 )
-                .map((item) => item.trim().slice(0, 150))
+                .map((item) =>
+                  sanitizeSharedText(item)
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 150),
+                )
+                .filter(Boolean)
                 .slice(0, 3)
             : []
 
@@ -859,21 +869,15 @@ export function WorkspacePage() {
   const handleFeedbackMessage = useCallback(
     (messageId: string, nextFeedback: 'good' | 'bad') => {
       if (!activeSession) return
-      let recorded: 'good' | 'bad' | undefined = nextFeedback
       const updatedMessages = activeSession.messages.map((m) => {
         if (m.id !== messageId) return m
-        recorded = m.feedback === nextFeedback ? undefined : nextFeedback
-        return { ...m, feedback: recorded }
+        const nextValue = m.feedback === nextFeedback ? undefined : nextFeedback
+        return { ...m, feedback: nextValue }
       })
       upsertWorkspaceSession({
         ...activeSession,
         messages: updatedMessages,
       })
-      if (recorded === 'good') {
-        toast.success('Good response recorded')
-      } else if (recorded === 'bad') {
-        toast.success('Bad response recorded')
-      }
     },
     [activeSession],
   )
@@ -1555,12 +1559,41 @@ function AssistantMessageCard({
             </p>
           ) : null}
 
-          {/* Subtle bottom actions and optional follow-up suggestion chips */}
+          {/* Context-aware follow-up suggestion cards above the response action bar */}
           <div
             data-export-ignore="true"
             className="space-y-3 border-t border-border/70 pt-4"
           >
-            <div className="flex flex-wrap items-center gap-1">
+            {followUps && followUps.length > 0 && onFollowUp ? (
+              <div
+                aria-label="Follow-up suggestions"
+                className="space-y-2"
+              >
+                {followUps.map((question) => (
+                  <button
+                    key={question}
+                    type="button"
+                    onClick={() => onFollowUp(question)}
+                    className="group flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/85 px-3.5 py-2.5 text-left text-xs leading-snug text-foreground/90 transition-colors hover:border-gold/60 hover:bg-gold-soft/30 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-0 sm:text-[0.8125rem]"
+                  >
+                    <span className="min-w-0 flex-1 break-words">
+                      {question}
+                    </span>
+                    <CornerDownLeft
+                      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-gold-strong motion-reduce:transition-none"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {/* Clean response action bar positioned below follow-up cards */}
+            <div
+              role="toolbar"
+              aria-label="Response actions"
+              className="flex flex-wrap items-center gap-1"
+            >
               {/* Copy */}
               <ActionTooltip label={copied ? 'Copied' : 'Copy'} side="top">
                 <button
@@ -1586,6 +1619,19 @@ function AssistantMessageCard({
                   ) : (
                     <Copy className="size-4" aria-hidden="true" />
                   )}
+                </button>
+              </ActionTooltip>
+
+              {/* Share */}
+              <ActionTooltip label="Share" side="top">
+                <button
+                  type="button"
+                  onClick={onShareTurn}
+                  title="Share"
+                  aria-label="Share"
+                  className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/65 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8 sm:min-w-8"
+                >
+                  <Share2 className="size-4" aria-hidden="true" />
                 </button>
               </ActionTooltip>
 
@@ -1621,75 +1667,53 @@ function AssistantMessageCard({
                 </button>
               </ActionTooltip>
 
-              {/* Good response */}
-              <ActionTooltip
-                label={
-                  message.feedback === 'good'
-                    ? 'Good response recorded'
-                    : 'Good response'
-                }
-                side="top"
-              >
+              {/* Good response (icon-color toggle only, no text pill) */}
+              <ActionTooltip label="Good response" side="top">
                 <button
                   type="button"
                   onClick={() => onFeedback('good')}
-                  title={
-                    message.feedback === 'good'
-                      ? 'Good response recorded'
-                      : 'Good response'
-                  }
+                  title="Good response"
                   aria-label="Good response"
                   aria-pressed={message.feedback === 'good'}
                   className={cn(
-                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                    'inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8 sm:min-w-8',
                     message.feedback === 'good'
-                      ? 'border border-gold/45 bg-gold-soft/75 text-gold-foreground'
+                      ? 'text-gold-strong hover:bg-muted/55'
                       : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
                   )}
                 >
                   <ThumbsUp
                     className={cn(
                       'size-4',
-                      message.feedback === 'good' ? 'text-gold-strong' : '',
+                      message.feedback === 'good' ? 'fill-current' : '',
                     )}
                     aria-hidden="true"
                   />
-                  {message.feedback === 'good' ? (
-                    <span>Good response recorded</span>
-                  ) : null}
                 </button>
               </ActionTooltip>
 
-              {/* Bad response */}
-              <ActionTooltip
-                label={
-                  message.feedback === 'bad'
-                    ? 'Bad response recorded'
-                    : 'Bad response'
-                }
-                side="top"
-              >
+              {/* Bad response (icon-color toggle only, no text pill) */}
+              <ActionTooltip label="Bad response" side="top">
                 <button
                   type="button"
                   onClick={() => onFeedback('bad')}
-                  title={
-                    message.feedback === 'bad'
-                      ? 'Bad response recorded'
-                      : 'Bad response'
-                  }
+                  title="Bad response"
                   aria-label="Bad response"
                   aria-pressed={message.feedback === 'bad'}
                   className={cn(
-                    'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                    'inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8 sm:min-w-8',
                     message.feedback === 'bad'
-                      ? 'border border-border bg-muted text-foreground'
+                      ? 'text-destructive hover:bg-muted/55'
                       : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
                   )}
                 >
-                  <ThumbsDown className="size-4" aria-hidden="true" />
-                  {message.feedback === 'bad' ? (
-                    <span>Bad response recorded</span>
-                  ) : null}
+                  <ThumbsDown
+                    className={cn(
+                      'size-4',
+                      message.feedback === 'bad' ? 'fill-current' : '',
+                    )}
+                    aria-hidden="true"
+                  />
                 </button>
               </ActionTooltip>
 
@@ -1708,7 +1732,7 @@ function AssistantMessageCard({
                       aria-label="More options"
                       aria-expanded={moreOpen}
                       className={cn(
-                        'inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8',
+                        'inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-8 sm:min-w-8',
                         moreOpen
                           ? 'bg-muted/80 text-foreground'
                           : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground',
@@ -1722,7 +1746,6 @@ function AssistantMessageCard({
                       ) : (
                         <MoreHorizontal className="size-4" aria-hidden="true" />
                       )}
-                      {moreOpen ? <span>More options</span> : null}
                     </button>
                   </PopoverTrigger>
                 </ActionTooltip>
@@ -1779,7 +1802,7 @@ function AssistantMessageCard({
                       aria-label="Export format"
                       className="space-y-0.5"
                     >
-                      <div className="flex items-center gap-1 border-b border-border/70 px-1.5 pb-1.5 mb-1">
+                      <div className="mb-1 flex items-center gap-1 border-b border-border/70 px-1.5 pb-1.5">
                         <button
                           type="button"
                           onClick={() => setMoreView('menu')}
@@ -1858,25 +1881,6 @@ function AssistantMessageCard({
                 </PopoverContent>
               </Popover>
             </div>
-
-            {followUps && followUps.length > 0 && onFollowUp ? (
-              <div className="flex flex-wrap gap-2">
-                {followUps.map((pill) => (
-                  <button
-                    key={pill}
-                    type="button"
-                    onClick={() => onFollowUp(pill)}
-                    className="inline-flex min-h-[38px] max-w-full items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1.5 text-left text-xs leading-snug text-foreground/85 transition-colors hover:border-gold/60 hover:bg-gold-soft/35 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:min-h-0"
-                  >
-                    <Sparkles
-                      className="size-3 shrink-0 text-gold-strong"
-                      aria-hidden="true"
-                    />
-                    {pill}
-                  </button>
-                ))}
-              </div>
-            ) : null}
           </div>
         </div>
       )}
