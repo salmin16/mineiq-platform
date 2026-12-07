@@ -15,6 +15,10 @@ import {
   type AuthSession,
 } from '@/lib/auth'
 import {
+  SHARED_CHATS_STORAGE_KEY,
+  SHARED_SESSION_MAP_KEY,
+} from '@/lib/shared-chats'
+import {
   ACTIVE_SESSION_STORAGE_KEY,
   DEFAULT_WORKSPACE_CONTEXT,
   NEW_CHAT_COUNT_STORAGE_KEY,
@@ -28,6 +32,7 @@ import {
 import { AppLayout } from '@/routes/app'
 import { Route as WorkspaceRoute } from '@/routes/app.workspace'
 import { Route as AuthRoute } from '@/routes/auth'
+import { Route as ShareRoute } from '@/routes/share.$token'
 
 const TEST_SESSION: AuthSession = {
   access_token: 'test-access-token',
@@ -61,6 +66,11 @@ function renderApp(initialEntry = '/app/workspace') {
     getParentRoute: () => rootRoute,
     path: '/privacy',
     component: () => <div>Privacy</div>,
+  })
+  const shareRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/share/$token',
+    component: ShareRoute.options.component,
   })
   const appRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -99,6 +109,7 @@ function renderApp(initialEntry = '/app/workspace') {
     homeRoute,
     authRoute,
     privacyRoute,
+    shareRoute,
     appRoute.addChildren([indexRoute, workspaceRoute, ...stubRoutes]),
   ])
   const router = createRouter({
@@ -114,6 +125,8 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
+    window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
+    window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
 
@@ -123,6 +136,8 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
+    window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
+    window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
 
@@ -329,7 +344,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       ).toBeInTheDocument()
     })
 
-    // Share opens sanitized desktop share dialog and logs non-sensitive footprint
+    // Share opens Shareable public link modal with preview, Copy link, social buttons and Revoke link
     await user.click(
       within(sidebar).getByRole('button', {
         name: 'Chat actions for Granite bench blast study',
@@ -337,16 +352,60 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     )
     await user.click(await screen.findByRole('menuitem', { name: /^Share$/i }))
 
-    const preview = await screen.findByLabelText('Sanitized share preview')
-    expect(preview.textContent).toContain('Target burden 3.0 m')
-    expect(preview.textContent).not.toContain('secret_token_abcdef1234567890')
+    expect(
+      await screen.findByRole('heading', { name: 'Shareable public link' }),
+    ).toBeInTheDocument()
+    const urlInput = screen.getByLabelText(
+      'Shareable public link URL',
+    ) as HTMLInputElement
+    expect(urlInput.value).toMatch(/\/share\/[A-Za-z0-9_-]{24,}$/)
+    expect(
+      screen.getByText(
+        /Public links can be reshared\. Share responsibly, revoke anytime\./i,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Share on LinkedIn' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Share on Facebook' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Share on X' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Share on Threads' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Share on Reddit' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /Copy text/i }))
-    expect(writeText).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: /Copy link/i }))
+    expect(writeText).toHaveBeenCalledWith(urlInput.value)
     const footprints = loadShareFootprints()
-    expect(footprints).toHaveLength(1)
-    expect(footprints[0].method).toBe('clipboard')
-    expect(footprints[0].scope).toBe('full-sanitized')
+    expect(footprints.some((f) => f.method === 'clipboard')).toBe(true)
+
+    const tokenMatch = /\/share\/([A-Za-z0-9_-]+)$/.exec(urlInput.value)
+    expect(tokenMatch).not.toBeNull()
+    const sharedPath = `/share/${tokenMatch![1]}`
+
+    // Open public read-only view and verify sanitized conversation renders safely
+    const { unmount: unmountShared } = renderApp(sharedPath)
+    await waitFor(() => {
+      expect(
+        screen.getByText('Target burden 3.0 m and spacing 3.6 m.'),
+      ).toBeInTheDocument()
+    })
+    expect(
+      screen.queryByText(/secret_token_abcdef1234567890/),
+    ).not.toBeInTheDocument()
+    unmountShared()
+
+    // Revoke link and verify public view now enforces revocation
+    await user.click(screen.getByRole('button', { name: /Revoke link/i }))
+    await waitFor(() => {
+      expect(screen.getByText('Public link revoked')).toBeInTheDocument()
+    })
+
+    const { unmount: unmountRevoked } = renderApp(sharedPath)
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', {
+          name: 'This public link has been revoked',
+        }),
+      ).toBeInTheDocument()
+    })
+    unmountRevoked()
 
     await user.keyboard('{Escape}')
 

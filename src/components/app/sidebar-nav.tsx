@@ -2,33 +2,25 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import {
   Check,
   ChevronDown,
-  Copy,
-  Download,
   LogOut,
-  Mail,
   MessageSquare,
   MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
   Share2,
-  ShieldCheck,
   SquarePen,
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { Logo } from '@/components/brand/logo'
-import { Button } from '@/components/ui/button'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  ShareChatDialog,
+  type ActiveShareState,
+} from '@/components/app/share-chat-dialog'
+import { Logo } from '@/components/brand/logo'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,6 +35,11 @@ import {
 } from '@/config/environments'
 import { getUserDisplayProfile, signOut, useAuth } from '@/lib/auth'
 import {
+  prepareSharedChatSnapshotSync,
+  sharePublicLinkViaNativeBrowser,
+  syncSharedChatToSupabase,
+} from '@/lib/shared-chats'
+import {
   deleteWorkspaceSession,
   renameWorkspaceSession,
   resetNewChatGreetingCounter,
@@ -52,17 +49,7 @@ import {
   useWorkspaceSessions,
   type ConversationSession,
 } from '@/lib/workspace-sessions'
-import {
-  buildMailtoShareHref,
-  buildSanitizedSharePayload,
-  canUseNativeShare,
-  copySanitizedShareText,
-  downloadSanitizedShareText,
-  isMobileSharePreferred,
-  recordShareFootprint,
-  shareViaNativeBrowser,
-  type ShareScope,
-} from '@/lib/workspace-share'
+import { isMobileSharePreferred } from '@/lib/workspace-share'
 import { cn } from '@/lib/utils'
 
 const SIDEBAR_ENV_ORDER: readonly EnvironmentId[] = [
@@ -93,22 +80,8 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
   const [renameDraft, setRenameDraft] = useState('')
   const renameInputRef = useRef<HTMLInputElement | null>(null)
 
-  // Desktop/fallback Share dialog state
-  const [shareSessionId, setShareSessionId] = useState<string | null>(null)
-  const [shareScope, setShareScope] = useState<ShareScope>('full')
-  const [shareCopied, setShareCopied] = useState(false)
-  const shareCopyTimerRef = useRef<number | null>(null)
-
-  const shareSession = useMemo(
-    () => sessions.find((s) => s.id === shareSessionId) ?? null,
-    [sessions, shareSessionId],
-  )
-
-  const sharePayload = useMemo(
-    () =>
-      shareSession ? buildSanitizedSharePayload(shareSession, shareScope) : null,
-    [shareSession, shareScope],
-  )
+  // Shareable public link modal state
+  const [activeShare, setActiveShare] = useState<ActiveShareState | null>(null)
 
   useEffect(() => {
     if (!renamingId) return
@@ -118,14 +91,6 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     })
     return () => window.cancelAnimationFrame(frameId)
   }, [renamingId])
-
-  useEffect(() => {
-    return () => {
-      if (shareCopyTimerRef.current !== null) {
-        window.clearTimeout(shareCopyTimerRef.current)
-      }
-    }
-  }, [])
 
   const handleNewChat = () => {
     startNewWorkspaceChat()
@@ -176,56 +141,45 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     if (renamingId === sessionId) {
       setRenamingId(null)
     }
-    if (shareSessionId === sessionId) {
-      setShareSessionId(null)
+    if (activeShare?.session.id === sessionId) {
+      setActiveShare(null)
     }
     deleteWorkspaceSession(sessionId)
     toast.success(`Removed “${title}” from Recents`)
   }
 
-  const handleShareRecent = async (session: ConversationSession) => {
-    const payload = buildSanitizedSharePayload(session, 'full')
+  const handleShareRecent = (session: ConversationSession) => {
+    const prepared = prepareSharedChatSnapshotSync(session)
+    const shareSnapshot: ActiveShareState = {
+      session,
+      record: prepared.record,
+      url: prepared.url,
+    }
+
+    // Sync sanitized snapshot to Supabase in the background (with localStorage already ready)
+    void syncSharedChatToSupabase(prepared.record).then((synced) => {
+      if (synced.storage === 'supabase') {
+        setActiveShare((current) =>
+          current && current.record.token === synced.token
+            ? { ...current, record: synced }
+            : current,
+        )
+      }
+    })
+
+    // Show preview card and trigger native navigator.share on mobile/touch browsers
+    setActiveShare(shareSnapshot)
     if (isMobileSharePreferred()) {
-      const outcome = await shareViaNativeBrowser(payload)
-      if (outcome === 'shared') {
-        toast.success('Conversation shared')
-        return
-      }
-      if (outcome === 'cancelled') {
-        return
-      }
-    }
-    setShareScope('full')
-    setShareCopied(false)
-    setShareSessionId(session.id)
-  }
-
-  const handleCopyShare = async () => {
-    if (!sharePayload) return
-    const ok = await copySanitizedShareText(sharePayload)
-    if (!ok) {
-      toast.error('Could not copy automatically. Select and copy the preview.')
-      return
-    }
-    setShareCopied(true)
-    toast.success('Sanitized conversation copied to clipboard')
-    if (shareCopyTimerRef.current !== null) {
-      window.clearTimeout(shareCopyTimerRef.current)
-    }
-    shareCopyTimerRef.current = window.setTimeout(
-      () => setShareCopied(false),
-      2000,
-    )
-  }
-
-  const handleNativeShareFromModal = async () => {
-    if (!sharePayload) return
-    const outcome = await shareViaNativeBrowser(sharePayload)
-    if (outcome === 'shared') {
-      toast.success('Conversation shared')
-      setShareSessionId(null)
-    } else if (outcome === 'failed') {
-      toast.error('System share is unavailable in this browser. Use Copy text.')
+      void sharePublicLinkViaNativeBrowser({
+        title: prepared.record.title,
+        url: prepared.url,
+      }).then((outcome) => {
+        if (outcome === 'shared') {
+          toast.success('Public link shared')
+          setActiveShare(null)
+        }
+        // On cancelled or unsupported, keep the clean Shareable public link modal open as fallback
+      })
     }
   }
 
@@ -250,7 +204,6 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 
   const isOnWorkspace = pathname.startsWith('/app/workspace')
   const profile = user ? getUserDisplayProfile(user) : null
-  const nativeShareAvailable = canUseNativeShare()
 
   return (
     <div className="flex h-full max-h-[100dvh] flex-col bg-sidebar text-sidebar-foreground">
@@ -467,7 +420,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
                           className="w-44"
                         >
                           <DropdownMenuItem
-                            onSelect={() => void handleShareRecent(session)}
+                            onSelect={() => handleShareRecent(session)}
                             className="min-h-[40px] cursor-pointer text-xs sm:min-h-0"
                           >
                             <Share2 className="size-3.5 text-gold-strong" />
@@ -556,154 +509,12 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
         </div>
       ) : null}
 
-      {/* PC/desktop and fallback sanitized Share dialog */}
-      <Dialog
-        open={Boolean(shareSession)}
-        onOpenChange={(open) => {
-          if (!open) setShareSessionId(null)
-        }}
-      >
-        <DialogContent className="max-h-[85dvh] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border-border/80 bg-card p-5 sm:max-w-lg sm:p-6">
-          <DialogHeader className="text-left">
-            <DialogTitle className="text-lg font-medium text-foreground">
-              Share conversation
-            </DialogTitle>
-            <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-              Sanitized output with internal prompts, tokens and private
-              metadata automatically stripped.
-            </DialogDescription>
-          </DialogHeader>
-
-          {sharePayload ? (
-            <div className="space-y-4">
-              {/* Scope selector */}
-              <div
-                role="tablist"
-                aria-label="Share scope"
-                className="grid grid-cols-2 rounded-lg bg-muted p-1"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={shareScope === 'full'}
-                  onClick={() => {
-                    setShareScope('full')
-                    setShareCopied(false)
-                  }}
-                  className={cn(
-                    'min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0',
-                    shareScope === 'full'
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Full conversation
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={shareScope === 'latest'}
-                  onClick={() => {
-                    setShareScope('latest')
-                    setShareCopied(false)
-                  }}
-                  className={cn(
-                    'min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-0',
-                    shareScope === 'latest'
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Latest synthesis
-                </button>
-              </div>
-
-              {/* Sanitized preview */}
-              <div
-                aria-label="Sanitized share preview"
-                className="max-h-52 overflow-y-auto rounded-xl border border-border/75 bg-muted/35 p-3.5 text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground/90"
-              >
-                {sharePayload.text}
-              </div>
-
-              <p className="flex items-start gap-2 text-[0.72rem] leading-relaxed text-muted-foreground">
-                <ShieldCheck
-                  className="mt-0.5 size-3.5 shrink-0 text-gold-strong"
-                  aria-hidden="true"
-                />
-                <span>
-                  Only sanitized conversation text is shared. API keys, tokens
-                  and internal prompts are excluded.
-                </span>
-              </p>
-
-              {/* Action buttons */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void handleCopyShare()}
-                  className="min-h-[40px] flex-1 bg-graphite text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-9 sm:flex-initial"
-                >
-                  {shareCopied ? (
-                    <>
-                      <Check className="size-3.5 text-gold" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="size-3.5 text-gold" /> Copy text
-                    </>
-                  )}
-                </Button>
-
-                {nativeShareAvailable ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleNativeShareFromModal()}
-                    className="min-h-[40px] text-xs sm:min-h-9"
-                  >
-                    <Share2 className="size-3.5" /> System share
-                  </Button>
-                ) : null}
-
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="min-h-[40px] text-xs sm:min-h-9"
-                >
-                  <a
-                    href={buildMailtoShareHref(sharePayload)}
-                    onClick={() =>
-                      recordShareFootprint({
-                        method: 'email',
-                        scope: sharePayload.scope,
-                      })
-                    }
-                  >
-                    <Mail className="size-3.5" /> Email
-                  </a>
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    downloadSanitizedShareText(sharePayload)
-                    toast.success('Downloaded sanitized text (.txt)')
-                  }}
-                  className="min-h-[40px] text-xs sm:min-h-9"
-                >
-                  <Download className="size-3.5" /> Download .txt
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      {/* Shareable public link modal (desktop & mobile fallback preview) */}
+      <ShareChatDialog
+        shareState={activeShare}
+        onClose={() => setActiveShare(null)}
+        onShareStateChange={setActiveShare}
+      />
     </div>
   )
 }

@@ -3,7 +3,17 @@ import type { ConversationSession } from '@/lib/workspace-sessions'
 export const SHARE_FOOTPRINT_STORAGE_KEY = 'mineiq.security.shareFootprint.v1'
 
 export type ShareScope = 'full' | 'latest'
-export type ShareMethod = 'native-share' | 'clipboard' | 'email' | 'download-txt'
+export type ShareMethod =
+  | 'native-share'
+  | 'clipboard'
+  | 'email'
+  | 'download-txt'
+  | 'public-link'
+  | 'social-linkedin'
+  | 'social-facebook'
+  | 'social-x'
+  | 'social-threads'
+  | 'social-reddit'
 
 export interface ShareSecurityFootprint {
   timestamp: string
