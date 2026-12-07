@@ -13,14 +13,22 @@ const TEXT_MODEL_CHAIN = [
   "gemini-3-flash-preview",
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
+  "gemini-2.5-pro",
 ] as const;
 
-const FAILOVER_DELAY_MS = 250;
+const BACKOFF_DELAYS_MS = [500, 1200] as const;
 const TEXT_ATTEMPT_TIMEOUT_MS = 15_000;
+const DISCOVERY_TIMEOUT_MS = 5_000;
+const TOTAL_FAILOVER_BUDGET_MS = 32_000;
+const MODEL_CACHE_TTL_MS = 10 * 60 * 1000;
 const TEXT_MAX_OUTPUT_TOKENS = 2048;
+const TEXT_TEMPERATURE = 0.4;
 
 const NEUTRAL_BUSY_MESSAGE =
   "MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.";
+
+const EXCLUDED_FALLBACK_MODEL_PATTERN =
+  /(embedding|embed|imagen|veo|tts|robotics|aqa|audio|live|image|nano-banana|computer-use|deep-research)/i;
 
 const API_KEY_ERROR_PATTERN =
   /api[_ ]?key[_ ]?(invalid|not valid|expired|missing)|invalid api key|permission denied|unauthenticated/i;
@@ -41,8 +49,14 @@ const SWAHILI_DETECT_PATTERN =
   /\b(?:habari|tafadhali|naomba|nieleze|eleza|chora|tengeneza|picha|mchoro|mgodi|madini|uchimbaji|mwamba|dhahabu|mlipuko|hewa|usalama|kwa\s+kiswahili)\b/i;
 
 type ErrorCode =
-  | "SERVICE_UNAVAILABLE"
-  | "OVERLOADED";
+  | "ENGINE_BUSY"
+  | "ENGINE_QUOTA"
+  | "ENGINE_CONFIG";
+
+let discoveredFallbackCache: {
+  expiresAt: number;
+  models: string[];
+} | null = null;
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -580,19 +594,86 @@ function buildFallbackImageGuidanceReply(
   };
 }
 
+async function discoverAdditionalActiveModels(
+  apiKey: string,
+  alreadyTried: Set<string>,
+): Promise<string[]> {
+  const now = Date.now();
+  if (discoveredFallbackCache && discoveredFallbackCache.expiresAt > now) {
+    return discoveredFallbackCache.models.filter((m) => !alreadyTried.has(m));
+  }
+
+  try {
+    const res = await fetch(`${GEMINI_API_BASE}?pageSize=100`, {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+    });
+    if (!res.ok) return [];
+    const parsed = (await res.json()) as { models?: unknown };
+    const rawModels = Array.isArray(parsed.models) ? parsed.models : [];
+    const found: string[] = [];
+
+    for (const entry of rawModels) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const rawName = typeof item.name === "string" ? item.name.trim() : "";
+      const methods = Array.isArray(item.supportedGenerationMethods)
+        ? item.supportedGenerationMethods
+        : [];
+      if (!rawName || !methods.includes("generateContent")) continue;
+      const modelId = rawName.replace(/^models\//i, "");
+      if (
+        !/^gemini-/i.test(modelId) ||
+        EXCLUDED_FALLBACK_MODEL_PATTERN.test(modelId)
+      ) {
+        continue;
+      }
+      found.push(modelId);
+    }
+
+    // Prefer flash/latest models first for fast recovery
+    found.sort((a, b) => {
+      const score = (id: string) =>
+        /flash-lite/i.test(id)
+          ? 0
+          : /flash/i.test(id)
+            ? 1
+            : /pro/i.test(id)
+              ? 2
+              : 3;
+      return score(a) - score(b) || b.localeCompare(a);
+    });
+
+    discoveredFallbackCache = {
+      expiresAt: now + MODEL_CACHE_TTL_MS,
+      models: found.slice(0, 8),
+    };
+    return discoveredFallbackCache.models.filter((m) => !alreadyTried.has(m));
+  } catch {
+    return [];
+  }
+}
+
 function buildModelRequestBody(
   baseBody: Record<string, unknown>,
   model: string,
 ): Record<string, unknown> {
-  const thinkingConfig = /^gemini-3/i.test(model)
-    ? { thinkingLevel: "MINIMAL" }
-    : { thinkingBudget: 0 };
+  const generationConfig: Record<string, unknown> = {
+    temperature: TEXT_TEMPERATURE,
+    maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
+  };
+
+  // Apply thinkingConfig strictly only on models that support low-latency non-thinking mode
+  if (model === "gemini-2.5-flash") {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  } else if (/^gemini-3(?:\.\d+)?-flash/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
+  }
+
   return {
     ...baseBody,
-    generationConfig: {
-      maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
-      thinkingConfig,
-    },
+    generationConfig,
   };
 }
 
@@ -602,15 +683,32 @@ async function generateWithFailover(params: {
   baseRequestBody: Record<string, unknown>;
   attemptTimeoutMs: number;
 }): Promise<GeminiAttemptResult | GeminiFailoverFailure> {
+  const startedAt = Date.now();
   let sawOverloaded = false;
+  let sawQuotaExceeded = false;
+  let backoffStep = 0;
 
-  for (let modelIdx = 0; modelIdx < params.models.length; modelIdx++) {
-    const model = params.models[modelIdx];
+  const queue: string[] = [...params.models];
+  const tried = new Set<string>();
+  let expandedWithDiscovery = false;
+
+  while (queue.length > 0) {
+    if (Date.now() - startedAt >= TOTAL_FAILOVER_BUDGET_MS) {
+      break;
+    }
+
+    const model = queue.shift()!;
+    if (tried.has(model)) continue;
+    tried.add(model);
+
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
-    const hasNextModel = modelIdx < params.models.length - 1;
     let bodyToSend = buildModelRequestBody(params.baseRequestBody, model);
 
-    for (let compatRetry = 0; compatRetry <= 1; compatRetry++) {
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      if (Date.now() - startedAt >= TOTAL_FAILOVER_BUDGET_MS) {
+        break;
+      }
+
       try {
         const res = await fetch(endpoint, {
           method: "POST",
@@ -636,23 +734,23 @@ async function generateWithFailover(params: {
 
         const upstreamMessage = extractGeminiErrorMessage(parsed, res.status);
         console.error(
-          `[mineiq-analyse] model=${model} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
+          `[mineiq-analyse] model=${model} attempt=${attempt + 1} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
         );
 
-        // 1. Invalid or unauthorized upstream key: log server-side only, return neutral message
+        // 1. Invalid or unauthorized upstream key: log server-side, return brand-pure ENGINE_CONFIG
         if (isApiKeyError(res.status, upstreamMessage, parsed)) {
           return {
             ok: false,
             status: 503,
-            code: "SERVICE_UNAVAILABLE",
+            code: "ENGINE_CONFIG",
             message: NEUTRAL_BUSY_MESSAGE,
           };
         }
 
-        // 2. If a model rejects thinkingConfig with 400, strip thinkingConfig and retry immediately
+        // 2. If a model rejects thinkingConfig with 400 INVALID_ARGUMENT, strip it and retry once immediately
         if (
           res.status === 400 &&
-          compatRetry === 0 &&
+          attempt === 0 &&
           !MODEL_UNSUPPORTED_PATTERN.test(upstreamMessage) &&
           bodyToSend.generationConfig &&
           typeof bodyToSend.generationConfig === "object" &&
@@ -676,12 +774,13 @@ async function generateWithFailover(params: {
           break;
         }
 
-        // 4. Hard daily/billing quota exhaustion on this model: fail over immediately
+        // 4. Hard daily/billing quota exhaustion on this model: move immediately to next model
         if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
+          sawQuotaExceeded = true;
           break;
         }
 
-        // 5. Transient 429 rate-limit or 503/5xx high-demand: lightweight 250ms failover delay
+        // 5. Transient 429 rate-limit or 503/5xx high-demand: exponential backoff (500ms, 1200ms)
         if (
           res.status === 429 ||
           res.status === 503 ||
@@ -691,8 +790,12 @@ async function generateWithFailover(params: {
           OVERLOADED_PATTERN.test(upstreamMessage)
         ) {
           sawOverloaded = true;
-          if (hasNextModel) {
-            await sleep(FAILOVER_DELAY_MS);
+          const delayMs =
+            BACKOFF_DELAYS_MS[Math.min(backoffStep, BACKOFF_DELAYS_MS.length - 1)];
+          backoffStep += 1;
+          const remaining = TOTAL_FAILOVER_BUDGET_MS - (Date.now() - startedAt);
+          if (remaining > delayMs + 2000) {
+            await sleep(delayMs);
           }
           break;
         }
@@ -701,7 +804,7 @@ async function generateWithFailover(params: {
         return {
           ok: false,
           status: 400,
-          code: "SERVICE_UNAVAILABLE",
+          code: "ENGINE_CONFIG",
           message:
             "This request could not be processed. Please refine your prompt or attached files and try again.",
         };
@@ -710,20 +813,55 @@ async function generateWithFailover(params: {
         const errMsg =
           err instanceof Error ? err.message : "Upstream network or timeout error.";
         console.error(
-          `[mineiq-analyse] model=${model} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
+          `[mineiq-analyse] model=${model} attempt=${attempt + 1} status=timeout_or_network reason=${scrubLogText(errMsg)}`,
         );
-        if (hasNextModel) {
-          await sleep(FAILOVER_DELAY_MS);
+        const delayMs =
+          BACKOFF_DELAYS_MS[Math.min(backoffStep, BACKOFF_DELAYS_MS.length - 1)];
+        backoffStep += 1;
+        const remaining = TOTAL_FAILOVER_BUDGET_MS - (Date.now() - startedAt);
+        if (remaining > delayMs + 2000) {
+          await sleep(delayMs);
         }
         break;
       }
     }
+
+    // If static chain is exhausted with budget remaining, lazily discover any other active models
+    if (
+      queue.length === 0 &&
+      !expandedWithDiscovery &&
+      Date.now() - startedAt < TOTAL_FAILOVER_BUDGET_MS - 6000
+    ) {
+      expandedWithDiscovery = true;
+      const extras = await discoverAdditionalActiveModels(params.apiKey, tried);
+      if (extras.length > 0) {
+        queue.push(...extras.slice(0, 3));
+      }
+    }
+  }
+
+  if (sawOverloaded) {
+    return {
+      ok: false,
+      status: 503,
+      code: "ENGINE_BUSY",
+      message: NEUTRAL_BUSY_MESSAGE,
+    };
+  }
+
+  if (sawQuotaExceeded) {
+    return {
+      ok: false,
+      status: 429,
+      code: "ENGINE_QUOTA",
+      message: NEUTRAL_BUSY_MESSAGE,
+    };
   }
 
   return {
     ok: false,
     status: 503,
-    code: sawOverloaded ? "OVERLOADED" : "SERVICE_UNAVAILABLE",
+    code: "ENGINE_CONFIG",
     message: NEUTRAL_BUSY_MESSAGE,
   };
 }
@@ -768,7 +906,7 @@ serve(async (req) => {
       }
       return new Response(
         JSON.stringify({
-          code: "SERVICE_UNAVAILABLE",
+          code: "ENGINE_CONFIG",
           error: NEUTRAL_BUSY_MESSAGE,
         }),
         { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -860,7 +998,7 @@ serve(async (req) => {
     );
     return new Response(
       JSON.stringify({
-        code: "SERVICE_UNAVAILABLE",
+        code: "ENGINE_BUSY",
         error: NEUTRAL_BUSY_MESSAGE,
       }),
       { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },

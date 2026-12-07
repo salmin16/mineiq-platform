@@ -59,6 +59,7 @@ export interface ChatMessage {
   safetyCritical?: boolean
   jurisdiction?: string | null
   error?: boolean
+  errorCode?: string
   attachments?: ChatAttachmentMeta[]
   images?: GeneratedImage[]
   followUps?: string[]

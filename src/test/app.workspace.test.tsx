@@ -1572,7 +1572,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(screen.getByText('Worked Blast Calculation')).toBeInTheDocument()
   })
 
-  it('silently auto-retries transient 503 OVERLOADED responses and masks upstream Gemini/billing/quota errors with a neutral MINEIQ message', async () => {
+  it('silently auto-retries transient 503 ENGINE_BUSY responses and displays compact sanitized Ref code with zero upstream footprint', async () => {
     const user = userEvent.setup()
     saveAuthSession(TEST_SESSION)
 
@@ -1583,8 +1583,9 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
         if (callCount === 1) {
           return new Response(
             JSON.stringify({
-              code: 'OVERLOADED',
-              error: 'High demand across models',
+              code: 'ENGINE_BUSY',
+              error:
+                'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.',
             }),
             { status: 503, headers: { 'Content-Type': 'application/json' } },
           )
@@ -1599,7 +1600,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
         }
         return new Response(
           JSON.stringify({
-            code: 'QUOTA_EXCEEDED',
+            code: 'ENGINE_QUOTA',
             error: 'Google Gemini API billing quota exceeded',
           }),
           { status: 429, headers: { 'Content-Type': 'application/json' } },
@@ -1613,14 +1614,14 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     await user.type(input, 'Check ventilation velocity')
     await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
 
-    // First call returned 503 OVERLOADED -> client silently retries after 500ms and succeeds
+    // First call returned 503 ENGINE_BUSY -> client silently retries after 1200ms and succeeds
     expect(
       await screen.findByText('Recovered Synthesis', {}, { timeout: 6000 }),
     ).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    // Second turn receives upstream Gemini/billing/quota error -> renders clean neutral MINEIQ message with zero upstream footprint
+    // Second turn receives ENGINE_QUOTA -> renders neutral MINEIQ message + Ref: ENGINE_QUOTA with zero upstream footprint
     const followInput = screen.getByPlaceholderText('Ask MINEIQ')
     await user.type(followInput, 'Check pump head')
     await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
@@ -1629,7 +1630,8 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(alert).toHaveTextContent(
       'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.',
     )
-    expect(alert.textContent).not.toMatch(/gemini|google|api|quota|billing/i)
+    expect(alert).toHaveTextContent('Ref: ENGINE_QUOTA')
+    expect(alert.textContent).not.toMatch(/gemini|google|api|billing/i)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

@@ -165,13 +165,40 @@ const TEXT_THINKING_STAGES = [
   'Finishing…',
 ] as const
 
-const CLIENT_RETRY_DELAYS_MS = [500] as const
+const CLIENT_RETRY_DELAYS_MS = [1200, 2500] as const
 const MAX_OUTGOING_HISTORY_TURNS = 8
 const MAX_OUTGOING_TURN_CHARS = 4000
 const NEUTRAL_SYNTHESIS_BUSY_MESSAGE =
   'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
 const UPSTREAM_FOOTPRINT_PATTERN =
   /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|traceback|generativelanguage|rate\s*limit|overload|high\s*demand|http\s*\d{3}/i
+
+type SafeDiagnosticCode = 'ENGINE_BUSY' | 'ENGINE_QUOTA' | 'ENGINE_CONFIG'
+
+class WorkspaceAnalysisError extends Error {
+  readonly diagnosticCode?: SafeDiagnosticCode
+  constructor(message: string, diagnosticCode?: SafeDiagnosticCode) {
+    super(message)
+    this.name = 'WorkspaceAnalysisError'
+    this.diagnosticCode = diagnosticCode
+  }
+}
+
+function resolveSafeDiagnosticCode(
+  status: number,
+  rawCode?: string,
+): SafeDiagnosticCode | undefined {
+  const upper = rawCode?.trim().toUpperCase()
+  if (upper === 'ENGINE_BUSY' || upper === 'OVERLOADED') return 'ENGINE_BUSY'
+  if (upper === 'ENGINE_QUOTA' || upper === 'QUOTA_EXCEEDED')
+    return 'ENGINE_QUOTA'
+  if (upper === 'ENGINE_CONFIG' || upper === 'API_KEY_INVALID')
+    return 'ENGINE_CONFIG'
+  if (status === 503 || status === 502 || status === 504) return 'ENGINE_BUSY'
+  if (status === 429) return 'ENGINE_QUOTA'
+  if (status === 401 || status === 403 || status === 500) return 'ENGINE_CONFIG'
+  return undefined
+}
 
 function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
@@ -213,6 +240,9 @@ function formatAnalysisErrorMessage(params: {
     code === 'OVERLOADED' ||
     code === 'SERVICE_UNAVAILABLE' ||
     code === 'UPSTREAM_ERROR' ||
+    code === 'ENGINE_BUSY' ||
+    code === 'ENGINE_QUOTA' ||
+    code === 'ENGINE_CONFIG' ||
     params.status >= 500 ||
     params.status === 429 ||
     params.status === 401 ||
@@ -672,10 +702,17 @@ export function WorkspacePage() {
           }
 
           const code = data?.code?.toUpperCase()
+          const isNonRetryableCode =
+            code === 'ENGINE_CONFIG' ||
+            code === 'ENGINE_QUOTA' ||
+            code === 'API_KEY_INVALID' ||
+            code === 'QUOTA_EXCEEDED'
           const isTransientOverload =
-            code !== 'API_KEY_INVALID' &&
-            code !== 'QUOTA_EXCEEDED' &&
-            (res.status === 503 || res.status === 429 || code === 'OVERLOADED')
+            !isNonRetryableCode &&
+            (res.status === 503 ||
+              res.status === 429 ||
+              code === 'ENGINE_BUSY' ||
+              code === 'OVERLOADED')
 
           if (isTransientOverload && attempt < CLIENT_RETRY_DELAYS_MS.length) {
             await sleepWithAbort(
@@ -685,13 +722,14 @@ export function WorkspacePage() {
             continue
           }
 
-          throw new Error(
+          throw new WorkspaceAnalysisError(
             formatAnalysisErrorMessage({
               status: res.status,
               code: data?.code,
               error: data?.error,
               message: data?.message,
             }),
+            resolveSafeDiagnosticCode(res.status, data?.code),
           )
         }
 
@@ -755,12 +793,20 @@ export function WorkspacePage() {
         if (abortRef.current !== controller) {
           return
         }
-        const message =
+        const isTimeout =
           err instanceof DOMException && err.name === 'AbortError'
-            ? `The request timed out after ${Math.round(timeoutMs / 1000)} seconds. Check your connection and try again.`
-            : err instanceof Error
-              ? sanitizeClientErrorMessage(err.message)
-              : NEUTRAL_SYNTHESIS_BUSY_MESSAGE
+        const message = isTimeout
+          ? `The request timed out after ${Math.round(timeoutMs / 1000)} seconds. Check your connection and try again.`
+          : err instanceof Error
+            ? sanitizeClientErrorMessage(err.message)
+            : NEUTRAL_SYNTHESIS_BUSY_MESSAGE
+
+        const errorCode: SafeDiagnosticCode | undefined =
+          err instanceof WorkspaceAnalysisError
+            ? err.diagnosticCode
+            : isTimeout
+              ? 'ENGINE_BUSY'
+              : 'ENGINE_BUSY'
 
         const errorMessage: ChatMessage = {
           id: createId(),
@@ -768,6 +814,7 @@ export function WorkspacePage() {
           content: message,
           timestamp: Date.now(),
           error: true,
+          errorCode,
         }
         const latest =
           loadSessions().find((s) => s.id === targetSession.id) ?? targetSession
@@ -1715,6 +1762,11 @@ function AssistantMessageCard({
                 Intelligence synthesis unavailable
               </p>
               <p className="mt-1 text-muted-foreground">{message.content}</p>
+              {message.errorCode ? (
+                <p className="mt-2 inline-flex items-center rounded-md border border-border/75 bg-background/80 px-2 py-0.5 font-data text-[0.68rem] font-medium tracking-wider text-muted-foreground uppercase">
+                  Ref: {message.errorCode}
+                </p>
+              ) : null}
             </div>
           </div>
           {onRetry ? (
