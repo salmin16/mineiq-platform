@@ -188,6 +188,7 @@ export function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
     setSigningOut(true)
     try {
       await signOut()
+      setActiveWorkspaceSessionId(null)
       resetNewChatGreetingCounter()
       toast.success('Signed out')
       onNavigate?.()

@@ -32,6 +32,7 @@ import {
 import { AppLayout } from '@/routes/app'
 import { Route as WorkspaceRoute } from '@/routes/app.workspace'
 import { Route as AuthRoute } from '@/routes/auth'
+import { Route as IndexRoute } from '@/routes/index'
 import { Route as ShareRoute } from '@/routes/share.$token'
 
 const TEST_SESSION: AuthSession = {
@@ -54,7 +55,8 @@ function renderApp(initialEntry = '/app/workspace') {
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
-    component: () => <div>Public Landing</div>,
+    beforeLoad: IndexRoute.options.beforeLoad,
+    component: IndexRoute.options.component,
   })
   const authRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -127,6 +129,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
+    window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
 
@@ -138,7 +141,101 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
+    window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
+  })
+
+  it('shows public landing at / for guests and redirects signed-in users directly to fresh /app/workspace while tracking active chat in sessionStorage', async () => {
+    const user = userEvent.setup()
+
+    // Guest visiting / sees the public welcoming landing screen with Sign up / Sign in
+    const { unmount: unmountGuest } = renderApp('/')
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', {
+          name: /The intelligence behind better mining decisions/i,
+        }),
+      ).toBeInTheDocument()
+    })
+    expect(
+      screen.getAllByRole('link', { name: /Sign up \/ Sign in/i }).length,
+    ).toBeGreaterThan(0)
+    unmountGuest()
+
+    // Signed-in user with saved chats in localStorage (and even a stale legacy localStorage active key)
+    // opens / and lands directly on the fresh welcoming workspace without auto-opening old chats
+    saveAuthSession(TEST_SESSION)
+    saveSessions([
+      {
+        id: 'sess-saved-1',
+        title: 'Saved haulage audit',
+        createdAt: 1_700_000_001_000,
+        updatedAt: 1_700_000_001_000,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'm1',
+            role: 'user',
+            content: 'Check haulage cycle',
+            timestamp: 1_700_000_001_000,
+          },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'Haulage bottleneck analysis ready.',
+            timestamp: 1_700_000_001_100,
+          },
+        ],
+      },
+    ])
+    window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, 'sess-saved-1')
+
+    const { unmount: unmountFirstVisit } = renderApp('/')
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Welcome back, Eng. Mwenesi' }),
+      ).toBeInTheDocument()
+    })
+    // Saved chat stays in Recents, not auto-opened
+    expect(
+      screen.queryByText('Haulage bottleneck analysis ready.'),
+    ).not.toBeInTheDocument()
+    const sidebar = screen.getByLabelText('Workspace sidebar')
+    await user.click(
+      within(sidebar).getByRole('button', { name: /^Saved haulage audit$/i }),
+    )
+    await waitFor(() => {
+      expect(
+        screen.getByText('Haulage bottleneck analysis ready.'),
+      ).toBeInTheDocument()
+    })
+    // Active chat ID is persisted in sessionStorage (and removed from localStorage)
+    expect(window.sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)).toBe(
+      'sess-saved-1',
+    )
+    expect(window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)).toBeNull()
+    unmountFirstVisit()
+
+    // Same-tab refresh keeps the selected chat open
+    const { unmount: unmountRefresh } = renderApp('/app/workspace')
+    await waitFor(() => {
+      expect(
+        screen.getByText('Haulage bottleneck analysis ready.'),
+      ).toBeInTheDocument()
+    })
+    unmountRefresh()
+
+    // Returning in a fresh browser tab (empty sessionStorage) opens on the clean welcome screen
+    window.sessionStorage.clear()
+    renderApp('/')
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Welcome back, Eng. Mwenesi' }),
+      ).toBeInTheDocument()
+    })
+    expect(
+      screen.queryByText('Haulage bottleneck analysis ready.'),
+    ).not.toBeInTheDocument()
   })
 
   it('redirects unauthenticated visitors to minimalist /auth with clean neutral placeholders', async () => {
@@ -230,7 +327,11 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       within(profileRegion).getByRole('button', { name: /Sign out/i }),
     )
     await waitFor(() => {
-      expect(screen.getByText('Public Landing')).toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', {
+          name: /The intelligence behind better mining decisions/i,
+        }),
+      ).toBeInTheDocument()
     })
     expect(window.localStorage.getItem(AUTH_SESSION_STORAGE_KEY)).toBeNull()
   })

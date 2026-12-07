@@ -1,4 +1,9 @@
-import { Link, createFileRoute } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  redirect,
+  useNavigate,
+} from '@tanstack/react-router'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -7,19 +12,30 @@ import {
   Calculator,
   FileWarning,
   Globe2,
+  Loader2,
   Scale,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react'
+import { useEffect } from 'react'
 
 import { StatusPill } from '@/components/app/status'
 import { Logo } from '@/components/brand/logo'
 import { Button } from '@/components/ui/button'
 import { ENVIRONMENTS } from '@/config/environments'
 import { DIVISIONS } from '@/config/specialists'
-import { useAuth } from '@/lib/auth'
+import {
+  loadAuthSession,
+  refreshSessionIfNeeded,
+  useAuth,
+} from '@/lib/auth'
 
 export const Route = createFileRoute('/')({
+  beforeLoad: () => {
+    if (typeof window !== 'undefined' && loadAuthSession()) {
+      throw redirect({ to: '/app/workspace', replace: true })
+    }
+  },
   component: Home,
 })
 
@@ -110,8 +126,30 @@ const JOURNEY = [
   },
 ]
 
-function Home() {
-  const { isAuthenticated } = useAuth()
+export function Home() {
+  const { isAuthenticated, ready } = useAuth()
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!ready || !isAuthenticated) return
+    void refreshSessionIfNeeded()
+    void navigate({ to: '/app/workspace', replace: true })
+  }, [ready, isAuthenticated, navigate])
+
+  // Signed-in users move directly into the working dashboard without flashing the public landing screen
+  if (ready && isAuthenticated) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4">
+        <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+          <Loader2
+            className="size-4 animate-spin text-gold-strong motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <span>Opening your MINEIQ workspace…</span>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="overflow-x-hidden bg-background">
@@ -159,13 +197,9 @@ function Home() {
             size="sm"
             className="min-h-[40px] shrink-0 whitespace-nowrap bg-gold text-gold-foreground hover:bg-gold/90 sm:min-h-0"
           >
-            {isAuthenticated ? (
-              <Link to="/app/workspace">Open workspace</Link>
-            ) : (
-              <Link to="/auth" search={{ mode: 'signin' }}>
-                Sign up / Sign in
-              </Link>
-            )}
+            <Link to="/auth" search={{ mode: 'signin' }}>
+              Sign up / Sign in
+            </Link>
           </Button>
         </header>
 
@@ -188,15 +222,9 @@ function Home() {
                 size="lg"
                 className="bg-gold text-gold-foreground hover:bg-gold/90"
               >
-                {isAuthenticated ? (
-                  <Link to="/app/workspace">
-                    Open workspace <ArrowRight />
-                  </Link>
-                ) : (
-                  <Link to="/auth" search={{ mode: 'signup' }}>
-                    Sign up / Sign in <ArrowRight />
-                  </Link>
-                )}
+                <Link to="/auth" search={{ mode: 'signup' }}>
+                  Sign up / Sign in <ArrowRight />
+                </Link>
               </Button>
               <Button
                 asChild
@@ -204,13 +232,7 @@ function Home() {
                 variant="outline"
                 className="border-graphite-foreground/25 bg-transparent text-graphite-foreground hover:bg-graphite-foreground/10 hover:text-white"
               >
-                {isAuthenticated ? (
-                  <Link to="/app/engineering">
-                    Run an engineering calculation
-                  </Link>
-                ) : (
-                  <a href="#environments">Explore environments</a>
-                )}
+                <a href="#environments">Explore environments</a>
               </Button>
             </div>
             <ul className="rise mt-14 flex flex-wrap items-center gap-x-4 gap-y-2 font-data text-[0.78rem] tracking-[0.14em] text-graphite-foreground/70 uppercase [animation-delay:320ms]">
@@ -527,15 +549,9 @@ function Home() {
               size="lg"
               className="bg-gold text-gold-foreground hover:bg-gold/90"
             >
-              {isAuthenticated ? (
-                <Link to="/app/workspace">
-                  Open workspace <ArrowRight />
-                </Link>
-              ) : (
-                <Link to="/auth" search={{ mode: 'signup' }}>
-                  Sign up / Sign in <ArrowRight />
-                </Link>
-              )}
+              <Link to="/auth" search={{ mode: 'signup' }}>
+                Sign up / Sign in <ArrowRight />
+              </Link>
             </Button>
             <Button
               asChild
@@ -543,13 +559,9 @@ function Home() {
               variant="outline"
               className="border-graphite-foreground/25 bg-transparent text-graphite-foreground hover:bg-graphite-foreground/10 hover:text-white"
             >
-              {isAuthenticated ? (
-                <Link to="/app/engineering">Engineering calculators</Link>
-              ) : (
-                <Link to="/auth" search={{ mode: 'signin' }}>
-                  Sign in
-                </Link>
-              )}
+              <Link to="/auth" search={{ mode: 'signin' }}>
+                Sign in
+              </Link>
             </Button>
           </div>
         </div>

@@ -1,4 +1,9 @@
-import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
+import {
+  Link,
+  createFileRoute,
+  redirect,
+  useNavigate,
+} from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -18,13 +23,17 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
+  loadAuthSession,
   sanitizeRedirectPath,
   signInWithPassword,
   signUpWithPassword,
   useAuth,
   validatePasswordStrength,
 } from '@/lib/auth'
-import { resetNewChatGreetingCounter } from '@/lib/workspace-sessions'
+import {
+  resetNewChatGreetingCounter,
+  setActiveWorkspaceSessionId,
+} from '@/lib/workspace-sessions'
 import { cn } from '@/lib/utils'
 
 type AuthMode = 'signin' | 'signup'
@@ -45,6 +54,14 @@ export const Route = createFileRoute('/auth')({
         ? sanitizeRedirectPath(search.redirect)
         : undefined,
   }),
+  beforeLoad: ({ search }) => {
+    if (typeof window !== 'undefined' && loadAuthSession()) {
+      throw redirect({
+        to: sanitizeRedirectPath(search.redirect) as '/app/workspace',
+        replace: true,
+      })
+    }
+  },
   head: () => ({ meta: [{ title: 'Sign in and Sign up | MINEIQ' }] }),
   component: AuthPage,
 })
@@ -178,6 +195,7 @@ export function AuthPage() {
           toast.success('Account created — check your email to confirm')
           return
         }
+        setActiveWorkspaceSessionId(null)
         resetNewChatGreetingCounter()
         toast.success('Welcome to MINEIQ')
         void navigate({ to: safeRedirect as '/app/workspace', replace: true })
@@ -188,6 +206,7 @@ export function AuthPage() {
           captchaToken,
         })
         setFailedAttempts(0)
+        setActiveWorkspaceSessionId(null)
         resetNewChatGreetingCounter()
         toast.success('Signed in to MINEIQ')
         void navigate({ to: safeRedirect as '/app/workspace', replace: true })

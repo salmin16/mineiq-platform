@@ -189,7 +189,7 @@ export function saveSessions(sessions: ConversationSession[]): void {
 export function loadActiveSessionId(): string | null {
   if (typeof window === 'undefined') return null
   try {
-    return window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
+    return window.sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
   } catch {
     return null
   }
@@ -198,10 +198,16 @@ export function loadActiveSessionId(): string | null {
 export function saveActiveSessionId(id: string | null): void {
   if (typeof window === 'undefined') return
   try {
+    // Clean up any legacy localStorage active-session entry so fresh site visits always open clean
+    window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+  try {
     if (id) {
-      window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, id)
+      window.sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, id)
     } else {
-      window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
+      window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     }
   } catch {
     // Ignore storage errors
@@ -262,7 +268,7 @@ function getClientSnapshot(): StoreSnapshot {
   let rawNewChatCount: string | null
   try {
     rawSessions = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
-    rawActive = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
+    rawActive = window.sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
     rawNewChatCount = window.sessionStorage.getItem(NEW_CHAT_COUNT_STORAGE_KEY)
   } catch {
     return SERVER_SNAPSHOT

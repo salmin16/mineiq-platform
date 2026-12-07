@@ -2,6 +2,7 @@ import {
   Link,
   Outlet,
   createFileRoute,
+  redirect,
   useNavigate,
   useRouterState,
 } from '@tanstack/react-router'
@@ -28,6 +29,7 @@ import {
 } from '@/components/ui/sheet'
 import { ENVIRONMENTS } from '@/config/environments'
 import {
+  loadAuthSession,
   refreshSessionIfNeeded,
   sanitizeRedirectPath,
   useAuth,
@@ -35,6 +37,18 @@ import {
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/app')({
+  beforeLoad: ({ location }) => {
+    if (typeof window !== 'undefined' && !loadAuthSession()) {
+      const safeTarget = sanitizeRedirectPath(
+        `${location.pathname}${location.searchStr || ''}`,
+      )
+      throw redirect({
+        to: '/auth',
+        search: { mode: 'signin', redirect: safeTarget },
+        replace: true,
+      })
+    }
+  },
   component: AppLayout,
 })
 
