@@ -13,7 +13,6 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
-  Image as ImageIcon,
   Loader2,
   Mic,
   MoreHorizontal,
@@ -109,7 +108,6 @@ import {
 import {
   ACCEPTED_FILE_INPUT,
   MAX_ATTACHMENTS,
-  isExplicitImageRequest,
   parseAttachmentFile,
   revokeAllAttachmentPreviewUrls,
   revokeAttachmentPreviewUrl,
@@ -167,16 +165,13 @@ const TEXT_THINKING_STAGES = [
   'Finishing…',
 ] as const
 
-const IMAGE_THINKING_STAGES = [
-  'Analysing visual brief…',
-  'Generating engineering visual…',
-  'Refining labels and layout…',
-  'Finishing…',
-] as const
-
 const CLIENT_RETRY_DELAYS_MS = [500] as const
 const MAX_OUTGOING_HISTORY_TURNS = 8
 const MAX_OUTGOING_TURN_CHARS = 4000
+const NEUTRAL_SYNTHESIS_BUSY_MESSAGE =
+  'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+const UPSTREAM_FOOTPRINT_PATTERN =
+  /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|traceback|generativelanguage|rate\s*limit|overload|high\s*demand|http\s*\d{3}/i
 
 function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
@@ -195,6 +190,14 @@ function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function sanitizeClientErrorMessage(raw: string): string {
+  const cleaned = raw.replace(/\s+/g, ' ').trim()
+  if (!cleaned || UPSTREAM_FOOTPRINT_PATTERN.test(cleaned)) {
+    return NEUTRAL_SYNTHESIS_BUSY_MESSAGE
+  }
+  return cleaned
+}
+
 function formatAnalysisErrorMessage(params: {
   status: number
   code?: string
@@ -206,29 +209,19 @@ function formatAnalysisErrorMessage(params: {
 
   if (
     code === 'API_KEY_INVALID' ||
-    /gemini_api_key is not configured|api[_ ]?key[_ ]?(invalid|not valid|expired)/i.test(
-      raw,
-    )
+    code === 'QUOTA_EXCEEDED' ||
+    code === 'OVERLOADED' ||
+    code === 'SERVICE_UNAVAILABLE' ||
+    code === 'UPSTREAM_ERROR' ||
+    params.status >= 500 ||
+    params.status === 429 ||
+    params.status === 401 ||
+    params.status === 403
   ) {
-    return 'The server Gemini API key is missing or invalid. Update GEMINI_API_KEY in Supabase Edge Function secrets and retry.'
+    return NEUTRAL_SYNTHESIS_BUSY_MESSAGE
   }
 
-  if (code === 'QUOTA_EXCEEDED') {
-    return 'The Gemini API daily request quota or billing limit has been reached. Check your Gemini API quota and billing settings, then retry.'
-  }
-
-  if (code === 'OVERLOADED' || params.status === 503) {
-    return 'The intelligence engine is temporarily experiencing high demand. Please retry in a few seconds.'
-  }
-
-  if (params.status === 429) {
-    return (
-      raw ||
-      'The intelligence engine hit a temporary rate limit. Please retry in a few seconds.'
-    )
-  }
-
-  return raw || `Analysis request failed with status ${params.status}.`
+  return sanitizeClientErrorMessage(raw)
 }
 
 const selectClass =
@@ -272,12 +265,10 @@ export function WorkspacePage() {
   const [draft, setDraft] = useState('')
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [isParsingFiles, setIsParsingFiles] = useState(false)
-  const [imageMode, setImageMode] = useState(false)
   const [draftContext, setDraftContext] = useState<WorkspaceContextSnapshot>(
     DEFAULT_WORKSPACE_CONTEXT,
   )
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null)
-  const [pendingMode, setPendingMode] = useState<'text' | 'image'>('text')
   const [stageIndex, setStageIndex] = useState(0)
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(
     null,
@@ -376,13 +367,13 @@ export function WorkspacePage() {
   // Cycle progressively through thinking stages while awaiting synthesis
   useEffect(() => {
     if (!isAnalysing) return
-    const stages =
-      pendingMode === 'image' ? IMAGE_THINKING_STAGES : TEXT_THINKING_STAGES
     const intervalId = window.setInterval(() => {
-      setStageIndex((prev) => (prev < stages.length - 1 ? prev + 1 : prev))
+      setStageIndex((prev) =>
+        prev < TEXT_THINKING_STAGES.length - 1 ? prev + 1 : prev,
+      )
     }, 2200)
     return () => window.clearInterval(intervalId)
-  }, [isAnalysing, pendingMode])
+  }, [isAnalysing])
 
   const handleAddFiles = useCallback(
     async (fileList: FileList | File[]) => {
@@ -458,7 +449,6 @@ export function WorkspacePage() {
         retryPriorMessages?: ChatMessage[]
         overrideContext?: WorkspaceContextSnapshot
         turnAttachments?: PendingAttachment[]
-        forceImageMode?: boolean
       },
     ) => {
       const turnAttachments = options?.turnAttachments ?? []
@@ -471,17 +461,10 @@ export function WorkspacePage() {
 
       if (!text) return
 
-      const shouldGenerateImage = Boolean(
-        options?.forceImageMode || isExplicitImageRequest(text),
-      )
-      const requestMode: 'text' | 'image' = shouldGenerateImage
-        ? 'image'
-        : 'text'
-
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
-      const timeoutMs = shouldGenerateImage ? 75000 : 60000
+      const timeoutMs = 60000
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs)
 
       const now = Date.now()
@@ -586,7 +569,6 @@ export function WorkspacePage() {
       upsertWorkspaceSession(targetSession)
       setActiveWorkspaceSessionId(targetSession.id)
       setPendingSessionId(targetSession.id)
-      setPendingMode(requestMode)
       setStageIndex(0)
       scrollToBottom()
 
@@ -612,13 +594,11 @@ export function WorkspacePage() {
       logActivity({
         kind: 'intake',
         title: text.length > 70 ? `${text.slice(0, 70)}…` : text,
-        detail: shouldGenerateImage
-          ? 'Generated engineering visual'
-          : envLabel
-            ? `${envLabel} synthesis`
-            : specialistName
-              ? `Routed to ${specialistName}`
-              : 'Intelligence Workspace synthesis',
+        detail: envLabel
+          ? `${envLabel} synthesis`
+          : specialistName
+            ? `Routed to ${specialistName}`
+            : 'Intelligence Workspace synthesis',
         to: '/app/workspace',
       })
 
@@ -638,7 +618,7 @@ export function WorkspacePage() {
 
         const requestPayload = JSON.stringify({
           prompt: text,
-          mode: requestMode,
+          mode: 'text',
           history: trimmedHistory.length > 0 ? trimmedHistory : undefined,
           attachments:
             turnAttachments.length > 0
@@ -779,8 +759,8 @@ export function WorkspacePage() {
           err instanceof DOMException && err.name === 'AbortError'
             ? `The request timed out after ${Math.round(timeoutMs / 1000)} seconds. Check your connection and try again.`
             : err instanceof Error
-              ? err.message
-              : 'Unable to reach the MINEIQ Intelligence Engine.'
+              ? sanitizeClientErrorMessage(err.message)
+              : NEUTRAL_SYNTHESIS_BUSY_MESSAGE
 
         const errorMessage: ChatMessage = {
           id: createId(),
@@ -828,15 +808,12 @@ export function WorkspacePage() {
     if (!draft.trim() && attachments.length === 0) return
     const nextDraft = draft
     const nextAttachments = attachments
-    const nextImageMode = imageMode
     setDraft('')
     setAttachments([])
-    setImageMode(false)
     // Release pending blob preview URLs immediately on submit (thread renders compact thumbnails)
     revokeAllAttachmentPreviewUrls(nextAttachments)
     void sendMessage(nextDraft, {
       turnAttachments: nextAttachments,
-      forceImageMode: nextImageMode,
     })
   }
 
@@ -1136,8 +1113,7 @@ export function WorkspacePage() {
       lastMessage && lastMessage.role === 'assistant' && !lastMessage.error,
     ) && !isAnalysing
 
-  const activeThinkingStages =
-    pendingMode === 'image' ? IMAGE_THINKING_STAGES : TEXT_THINKING_STAGES
+  const activeThinkingStages = TEXT_THINKING_STAGES
 
   return (
     <div
@@ -1203,8 +1179,6 @@ export function WorkspacePage() {
             onAddFiles={(files) => void handleAddFiles(files)}
             onRemoveAttachment={handleRemoveAttachment}
             onInspectAttachment={handleInspectAttachment}
-            imageMode={imageMode}
-            onToggleImageMode={() => setImageMode((v) => !v)}
             voiceLanguageCode={voiceLanguageCode}
             context={context}
             onEnvironmentChange={(v) => updateContextField('environment', v)}
@@ -1212,11 +1186,7 @@ export function WorkspacePage() {
             onProjectChange={(v) => updateContextField('project', v)}
             onLevelChange={(v) => updateContextField('level', v)}
             onResetContext={resetContext}
-            placeholder={
-              imageMode
-                ? 'Describe the mining schematic, cross-section or engineering visual to generate…'
-                : (activeEnvConfig?.placeholder ?? 'Ask MINEIQ')
-            }
+            placeholder={activeEnvConfig?.placeholder ?? 'Ask MINEIQ'}
           />
 
           {activeEnvConfig ? (
@@ -1406,8 +1376,6 @@ export function WorkspacePage() {
               onAddFiles={(files) => void handleAddFiles(files)}
               onRemoveAttachment={handleRemoveAttachment}
               onInspectAttachment={handleInspectAttachment}
-              imageMode={imageMode}
-              onToggleImageMode={() => setImageMode((v) => !v)}
               voiceLanguageCode={voiceLanguageCode}
               context={context}
               onEnvironmentChange={(v) => updateContextField('environment', v)}
@@ -1415,11 +1383,7 @@ export function WorkspacePage() {
               onProjectChange={(v) => updateContextField('project', v)}
               onLevelChange={(v) => updateContextField('level', v)}
               onResetContext={resetContext}
-              placeholder={
-                imageMode
-                  ? 'Describe the diagram or visual to generate for this conversation…'
-                  : (activeEnvConfig?.placeholder ?? 'Ask MINEIQ')
-              }
+              placeholder={activeEnvConfig?.placeholder ?? 'Ask MINEIQ'}
             />
           </div>
         </>
@@ -2151,8 +2115,6 @@ function WorkspaceComposer({
   onAddFiles,
   onRemoveAttachment,
   onInspectAttachment,
-  imageMode,
-  onToggleImageMode,
   voiceLanguageCode,
   context,
   onEnvironmentChange,
@@ -2172,8 +2134,6 @@ function WorkspaceComposer({
   onAddFiles: (files: FileList | File[]) => void
   onRemoveAttachment: (id: string) => void
   onInspectAttachment: (item: AttachmentCardItem) => void
-  imageMode: boolean
-  onToggleImageMode: () => void
   voiceLanguageCode: SupportedLanguageCode
   context: WorkspaceContextSnapshot
   onEnvironmentChange: (value: string) => void
@@ -2391,7 +2351,7 @@ function WorkspaceComposer({
               compact
                 ? 'min-h-[38px] min-w-[38px] sm:min-h-8 sm:min-w-8 sm:size-8'
                 : 'min-h-[40px] min-w-[40px] sm:min-h-8 sm:min-w-8 sm:size-8',
-              imageMode || hasCustomContext
+              hasCustomContext
                 ? 'border-gold/50 bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
                 : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
             )}
@@ -2453,35 +2413,6 @@ function WorkspaceComposer({
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-hidden="true"
               />
-            </button>
-
-            <button
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={imageMode}
-              disabled={disabled}
-              onClick={() => {
-                onToggleImageMode()
-                handleToolsOpenChange(false)
-              }}
-              className={cn(
-                'flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9',
-                imageMode
-                  ? 'bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
-                  : 'text-foreground hover:bg-muted/70',
-              )}
-            >
-              <ImageIcon
-                className="size-4 shrink-0 text-gold-strong"
-                aria-hidden="true"
-              />
-              <span className="flex-1">Generate image</span>
-              {imageMode ? (
-                <Check
-                  className="size-3.5 shrink-0 text-gold-strong"
-                  aria-hidden="true"
-                />
-              ) : null}
             </button>
           </div>
         ) : (
@@ -2725,45 +2656,26 @@ function WorkspaceComposer({
         </div>
       ) : null}
 
-      {/* Removable active mode and (in compact mode) context chips */}
-      {imageMode || (compact && hasCustomContext) ? (
+      {/* Removable active context chips in compact mode */}
+      {compact && hasCustomContext ? (
         <div
           className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1"
           aria-label="Active tools and context"
         >
-          {imageMode ? (
-            <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gold/45 bg-gold-soft/75 py-0.5 pr-1 pl-2 text-xs font-medium text-gold-foreground">
-              <ImageIcon
-                className="size-3.5 shrink-0 text-gold-strong"
-                aria-hidden="true"
-              />
-              <span>Generate image</span>
-              <button
-                type="button"
-                onClick={onToggleImageMode}
-                aria-label="Disable image generation"
-                className="rounded p-0.5 text-gold-foreground/75 hover:bg-background/70 hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          ) : null}
-          {compact && hasCustomContext
-            ? activeBadges.map((badge) => (
-                <button
-                  key={badge.id}
-                  type="button"
-                  title={badge.title}
-                  onClick={() => {
-                    setToolsView('context')
-                    setToolsOpen(true)
-                  }}
-                  className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[0.68rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
-                >
-                  {badge.label}
-                </button>
-              ))
-            : null}
+          {activeBadges.map((badge) => (
+            <button
+              key={badge.id}
+              type="button"
+              title={badge.title}
+              onClick={() => {
+                setToolsView('context')
+                setToolsOpen(true)
+              }}
+              className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[0.68rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
+            >
+              {badge.label}
+            </button>
+          ))}
         </div>
       ) : null}
 
@@ -2844,7 +2756,7 @@ function WorkspaceComposer({
               type="submit"
               size="icon"
               disabled={!canSubmit}
-              aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
+              aria-label="Analyse prompt"
               className="min-h-[38px] min-w-[38px] shrink-0 rounded-xl bg-graphite text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:min-w-8 sm:size-8"
             >
               <ArrowUp className="size-4 text-gold" aria-hidden="true" />
@@ -2907,10 +2819,10 @@ function WorkspaceComposer({
                 type="submit"
                 size="sm"
                 disabled={!canSubmit}
-                aria-label={imageMode ? 'Generate visual' : 'Analyse prompt'}
+                aria-label="Analyse prompt"
                 className="min-h-[40px] shrink-0 rounded-lg bg-graphite px-3.5 text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8 sm:px-3"
               >
-                {imageMode ? 'Generate' : 'Analyse'}
+                Analyse
                 <ArrowUp className="size-3.5 text-gold" />
               </Button>
             </div>

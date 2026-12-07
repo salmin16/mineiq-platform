@@ -136,10 +136,20 @@ export function EnvironmentAssistant({
       }
 
       if (!res.ok) {
+        const rawErr = (data?.error || data?.message || '').trim()
+        const hasUpstreamFootprint =
+          /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|http\s*\d{3}/i.test(
+            rawErr,
+          )
         throw new Error(
-          data?.error ||
-            data?.message ||
-            `Synthesis request failed with status ${res.status}.`,
+          res.status >= 500 ||
+            res.status === 429 ||
+            res.status === 401 ||
+            res.status === 403 ||
+            !rawErr ||
+            hasUpstreamFootprint
+            ? 'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+            : rawErr,
         )
       }
 
@@ -163,11 +173,15 @@ export function EnvironmentAssistant({
           )
         }
       } else {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to reach the MINEIQ Intelligence Engine.',
-        )
+        const rawMsg = err instanceof Error ? err.message : ''
+        const safeMsg =
+          !rawMsg ||
+          /gemini|google|api\b|api[_ ]?key|quota|billing|supabase|deno|stack|http\s*\d{3}/i.test(
+            rawMsg,
+          )
+            ? 'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.'
+            : rawMsg
+        setError(safeMsg)
       }
     } finally {
       window.clearTimeout(timeoutId)

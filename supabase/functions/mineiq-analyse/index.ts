@@ -15,16 +15,12 @@ const TEXT_MODEL_CHAIN = [
   "gemini-2.5-flash",
 ] as const;
 
-const IMAGE_MODEL_CHAIN = [
-  "gemini-3.1-flash-image-preview",
-  "gemini-2.5-flash-image-preview",
-  "gemini-2.5-flash-image",
-] as const;
-
 const FAILOVER_DELAY_MS = 250;
 const TEXT_ATTEMPT_TIMEOUT_MS = 15_000;
-const IMAGE_ATTEMPT_TIMEOUT_MS = 25_000;
 const TEXT_MAX_OUTPUT_TOKENS = 2048;
+
+const NEUTRAL_BUSY_MESSAGE =
+  "MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.";
 
 const API_KEY_ERROR_PATTERN =
   /api[_ ]?key[_ ]?(invalid|not valid|expired|missing)|invalid api key|permission denied|unauthenticated/i;
@@ -35,11 +31,15 @@ const MODEL_UNSUPPORTED_PATTERN =
 const OVERLOADED_PATTERN =
   /high demand|overload|unavailable|temporarily|try again|rate limit|resource_exhausted|too many requests/i;
 
+const IMAGE_REQUEST_PATTERN =
+  /\b(?:generate|create|draw|sketch|illustrate|render|make|paint|produce|tengeneza|chora|unda)\b[^.!?\n]{0,70}\b(?:image|picture|photo|photograph|diagram|schematic|illustration|cross[- ]?section|drawing|visual|poster|infographic|artwork|picha|mchoro)\b/i;
+
+const SWAHILI_DETECT_PATTERN =
+  /\b(?:habari|tafadhali|naomba|nieleze|eleza|chora|tengeneza|picha|mchoro|mgodi|madini|uchimbaji|mwamba|dhahabu|mlipuko|hewa|usalama|kwa\s+kiswahili)\b/i;
+
 type ErrorCode =
-  | "API_KEY_INVALID"
-  | "QUOTA_EXCEEDED"
-  | "OVERLOADED"
-  | "UPSTREAM_ERROR";
+  | "SERVICE_UNAVAILABLE"
+  | "OVERLOADED";
 
 interface HistoryTurn {
   role: "user" | "assistant";
@@ -220,7 +220,7 @@ function buildSystemPrompt(payload: {
   edseRequired?: boolean;
   safetyCritical?: boolean;
   missingEvidence?: unknown;
-  mode?: "text" | "image";
+  mode?: "text" | "image-guidance";
   userMemory?: UserMemoryInput;
 }) {
   const validatedEnv = validateEnvironment(payload.environment);
@@ -258,9 +258,9 @@ function buildSystemPrompt(payload: {
       extraContext.push(`Potentially Missing Site Inputs: ${safeMissing.join("; ")}`);
     }
   }
-  if (payload.mode === "image") {
+  if (payload.mode === "image-guidance") {
     extraContext.push(
-      "Visual Generation Mode: Active — generate a clear, high-contrast, technically accurate mining engineering illustration, schematic, or diagram with legible labels and provide a concise technical caption explaining key elements and assumptions.",
+      "Image-Request Guidance Mode: The user asked to generate, draw, or create an image. Do NOT attempt image generation and do NOT mention internal models, APIs, quotas, or billing. Politely clarify (in the user's language, English or Swahili) that MINEIQ specializes in mining intelligence, engineering calculations and technical analysis rather than direct image generation, welcome the user to upload any existing mine plan, geological map, or site photo for inspection, and immediately provide a well-structured, copy-ready section titled '### Visual Design Prompt' tailored to their exact request.",
     );
   }
 
@@ -493,17 +493,82 @@ interface GeminiFailoverFailure {
   message: string;
 }
 
+function isSwahiliRequest(prompt: string, rawMemory: unknown): boolean {
+  if (rawMemory && typeof rawMemory === "object") {
+    const mem = rawMemory as UserMemoryInput;
+    if (typeof mem.languageCode === "string" && mem.languageCode.toLowerCase() === "sw") {
+      return true;
+    }
+  }
+  return SWAHILI_DETECT_PATTERN.test(prompt);
+}
+
+function isImageGenerationRequest(
+  prompt: string,
+  mode: unknown,
+  hasAttachments: boolean,
+): boolean {
+  if (mode === "image") return true;
+  if (!IMAGE_REQUEST_PATTERN.test(prompt)) return false;
+  // If user uploaded an image and asked to inspect/analyse it, let normal multimodal inspection run
+  if (
+    hasAttachments &&
+    /\b(?:inspect|analyse|analyze|review|check|describe|explain|read|kagua|chambua|eleza)\b/i.test(
+      prompt,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function buildFallbackImageGuidanceReply(
+  prompt: string,
+  swahili: boolean,
+): { reply: string; followUps: string[] } {
+  const cleanSubject = prompt.replace(/\s+/g, " ").trim().slice(0, 220);
+
+  if (swahili) {
+    return {
+      reply: [
+        "MINEIQ imejikita katika uchambuzi wa kihandisi wa madini, mahesabu ya kiufundi na ushauri wa kiutendaji badala ya kutengeneza picha moja kwa moja. Hata hivyo, unaweza kupakia ramani ya mgodi, mchoro wa kijiolojia au picha ya eneo la kazi ili MINEIQ ikuchambulie kitaalamu.",
+        "",
+        "### Visual Design Prompt",
+        "",
+        `> Technical mining engineering illustration depicting: ${cleanSubject}. Clean architectural and geological cross-section style, high-contrast crisp linework, accurate SI scale bars and clear callout labels, balanced matte graphite, slate and warm mineral tones, publication-grade engineering layout, no watermark.`,
+        "",
+        "Unaweza kunakili maelekezo haya moja kwa moja na kuyatumia kwenye zana yako ya kutengeneza picha, kisha ukarudi hapa MINEIQ kwa vipimo vya kihandisi au ukaguzi wa picha utakayopata.",
+      ].join("\n"),
+      followUps: [
+        "Tengeneza jedwali la vigezo vya kihandisi vinavyohusiana na mchoro huu",
+        "Orodhesha lebo muhimu za kiufundi na vipimo vya SI vya kuweka kwenye mchoro",
+        "Eleza hatua za ukaguzi wa usalama na usanifu kabla ya utekelezaji",
+      ],
+    };
+  }
+
+  return {
+    reply: [
+      "MINEIQ specializes in mining intelligence, engineering calculations and technical analysis rather than direct image generation. You are welcome to upload any existing mine plan, geological map, cross-section or site photo anytime for structured engineering inspection.",
+      "",
+      "### Visual Design Prompt",
+      "",
+      `> Publication-grade mining engineering technical visual depicting: ${cleanSubject}. Clean orthographic and cross-sectional drafting style, crisp legible callout labels with SI units, balanced high-contrast layout, realistic geological strata and operational scale cues, executive technical report aesthetic, no watermark.`,
+      "",
+      "You can copy this Visual Design Prompt directly into your preferred visual creation tool, or ask MINEIQ to prepare the underlying engineering specifications, dimensions and design table.",
+    ].join("\n"),
+    followUps: [
+      "Build a structured table of engineering parameters and SI dimensions for this design",
+      "List the essential technical callout labels to include on this schematic",
+      "Outline safety and geotechnical checks related to this layout",
+    ],
+  };
+}
+
 function buildModelRequestBody(
   baseBody: Record<string, unknown>,
   model: string,
-  isImageMode: boolean,
 ): Record<string, unknown> {
-  if (isImageMode) {
-    return {
-      ...baseBody,
-      generationConfig: { responseModalities: ["IMAGE", "TEXT"] },
-    };
-  }
   const thinkingConfig = /^gemini-3/i.test(model)
     ? { thinkingLevel: "MINIMAL" }
     : { thinkingBudget: 0 };
@@ -520,24 +585,15 @@ async function generateWithFailover(params: {
   models: readonly string[];
   apiKey: string;
   baseRequestBody: Record<string, unknown>;
-  isImageMode: boolean;
   attemptTimeoutMs: number;
 }): Promise<GeminiAttemptResult | GeminiFailoverFailure> {
   let sawOverloaded = false;
-  let sawQuotaExceeded = false;
-  let lastStatus = 502;
-  let lastMessage =
-    "Could not complete the intelligence request across available models. Please try again.";
 
   for (let modelIdx = 0; modelIdx < params.models.length; modelIdx++) {
     const model = params.models[modelIdx];
     const endpoint = `${GEMINI_API_BASE}/${model}:generateContent`;
     const hasNextModel = modelIdx < params.models.length - 1;
-    let bodyToSend = buildModelRequestBody(
-      params.baseRequestBody,
-      model,
-      params.isImageMode,
-    );
+    let bodyToSend = buildModelRequestBody(params.baseRequestBody, model);
 
     for (let compatRetry = 0; compatRetry <= 1; compatRetry++) {
       try {
@@ -568,17 +624,13 @@ async function generateWithFailover(params: {
           `[mineiq-analyse] model=${model} status=${res.status} reason=${scrubLogText(upstreamMessage)}`,
         );
 
-        lastStatus = res.status;
-        lastMessage = upstreamMessage;
-
-        // 1. Invalid or unauthorized API key: stop immediately with clear error code
+        // 1. Invalid or unauthorized upstream key: log server-side only, return neutral message
         if (isApiKeyError(res.status, upstreamMessage, parsed)) {
           return {
             ok: false,
-            status: 401,
-            code: "API_KEY_INVALID",
-            message:
-              "The server Gemini API key is invalid or unauthorized. Please update GEMINI_API_KEY in Supabase Edge Function secrets.",
+            status: 503,
+            code: "SERVICE_UNAVAILABLE",
+            message: NEUTRAL_BUSY_MESSAGE,
           };
         }
 
@@ -611,7 +663,6 @@ async function generateWithFailover(params: {
 
         // 4. Hard daily/billing quota exhaustion on this model: fail over immediately
         if (res.status === 429 && HARD_QUOTA_PATTERN.test(upstreamMessage)) {
-          sawQuotaExceeded = true;
           break;
         }
 
@@ -634,10 +685,10 @@ async function generateWithFailover(params: {
         // 6. Other non-retryable 400 bad-request payload errors
         return {
           ok: false,
-          status: res.status,
-          code: "UPSTREAM_ERROR",
+          status: 400,
+          code: "SERVICE_UNAVAILABLE",
           message:
-            "The intelligence request could not be processed. Please refine your prompt or attached files and try again.",
+            "This request could not be processed. Please refine your prompt or attached files and try again.",
         };
       } catch (err) {
         sawOverloaded = true;
@@ -654,33 +705,11 @@ async function generateWithFailover(params: {
     }
   }
 
-  if (sawOverloaded) {
-    return {
-      ok: false,
-      status: 503,
-      code: "OVERLOADED",
-      message:
-        "The intelligence engine is temporarily experiencing high demand across available models. Please try again in a few seconds.",
-    };
-  }
-
-  if (sawQuotaExceeded) {
-    return {
-      ok: false,
-      status: 429,
-      code: "QUOTA_EXCEEDED",
-      message:
-        "The server Gemini API daily quota or billing limit has been reached. Check your Gemini API quota and billing settings.",
-    };
-  }
-
   return {
     ok: false,
-    status: lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502,
-    code: "UPSTREAM_ERROR",
-    message:
-      scrubLogText(lastMessage) ||
-      "Could not complete the intelligence request across available models. Please try again.",
+    status: 503,
+    code: sawOverloaded ? "OVERLOADED" : "SERVICE_UNAVAILABLE",
+    message: NEUTRAL_BUSY_MESSAGE,
   };
 }
 
@@ -690,18 +719,6 @@ serve(async (req) => {
   }
 
   try {
-    const apiKey = Deno.env.get("GEMINI_API_KEY");
-    if (!apiKey) {
-      return new Response(
-        JSON.stringify({
-          code: "API_KEY_INVALID",
-          error:
-            "GEMINI_API_KEY is not configured in Supabase Edge Function secrets.",
-        }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
-    }
-
     const body = await req.json();
     const prompt = String(body?.prompt || "").trim();
     const hasAttachments = Array.isArray(body?.attachments) && body.attachments.length > 0;
@@ -713,36 +730,62 @@ serve(async (req) => {
 
     if (!effectivePrompt) {
       return new Response(
-        JSON.stringify({ error: "Prompt is required." }),
+        JSON.stringify({ error: "Please enter a question or attach a file to analyse." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
-    const isImageMode = body?.mode === "image";
+    const isImageRequest = isImageGenerationRequest(
+      effectivePrompt,
+      body?.mode,
+      hasAttachments,
+    );
+    const preferSwahili = isSwahiliRequest(effectivePrompt, body?.userMemory);
+
+    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    if (!apiKey) {
+      console.error("[mineiq-analyse] GEMINI_API_KEY secret is not configured.");
+      if (isImageRequest) {
+        return new Response(
+          JSON.stringify(buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili)),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: "SERVICE_UNAVAILABLE",
+          error: NEUTRAL_BUSY_MESSAGE,
+        }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
     const systemInstruction = buildSystemPrompt({
       ...body,
-      mode: isImageMode ? "image" : "text",
+      mode: isImageRequest ? "image-guidance" : "text",
     });
     const currentParts = buildCurrentUserParts(effectivePrompt, body?.attachments);
     const contents = buildGeminiContents(body?.history, currentParts, effectivePrompt);
 
-    const modelChain = isImageMode ? IMAGE_MODEL_CHAIN : TEXT_MODEL_CHAIN;
     const baseRequestBody: Record<string, unknown> = {
       system_instruction: { parts: [{ text: systemInstruction }] },
       contents,
     };
 
     const attempt = await generateWithFailover({
-      models: modelChain,
+      models: TEXT_MODEL_CHAIN,
       apiKey,
       baseRequestBody,
-      isImageMode,
-      attemptTimeoutMs: isImageMode
-        ? IMAGE_ATTEMPT_TIMEOUT_MS
-        : TEXT_ATTEMPT_TIMEOUT_MS,
+      attemptTimeoutMs: TEXT_ATTEMPT_TIMEOUT_MS,
     });
 
     if (!attempt.ok) {
+      if (isImageRequest) {
+        return new Response(
+          JSON.stringify(buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili)),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
       return new Response(
         JSON.stringify({ code: attempt.code, error: attempt.message }),
         {
@@ -757,8 +800,6 @@ serve(async (req) => {
         content?: {
           parts?: Array<{
             text?: string;
-            inlineData?: { mimeType?: string; data?: string };
-            inline_data?: { mime_type?: string; data?: string };
           }>;
         };
       }>;
@@ -769,49 +810,45 @@ serve(async (req) => {
       : [];
 
     const textSegments: string[] = [];
-    const images: GeneratedImage[] = [];
 
     for (const part of responseParts) {
       if (!part || typeof part !== "object") continue;
       if (typeof part.text === "string" && part.text.trim()) {
         textSegments.push(part.text);
       }
-      const inline = part.inlineData || part.inline_data;
-      if (inline && typeof inline.data === "string" && inline.data.trim()) {
-        const mimeType =
-          typeof inline.mimeType === "string"
-            ? inline.mimeType
-            : typeof inline.mime_type === "string"
-              ? inline.mime_type
-              : "image/png";
-        images.push({ mimeType, data: inline.data });
-      }
     }
 
     const combinedText = textSegments.join("\n\n").trim();
     const { cleanedText, followUps } = extractFollowUpsAndCleanText(combinedText);
 
+    if (!cleanedText && isImageRequest) {
+      return new Response(
+        JSON.stringify(buildFallbackImageGuidanceReply(effectivePrompt, preferSwahili)),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
     const reply =
-      cleanedText ||
-      (images.length > 0
-        ? "Generated visual ready below. Review labels and engineering assumptions before operational use."
-        : "No response text returned.");
+      cleanedText || "No response text was returned for this synthesis.";
 
     const payload: Record<string, unknown> = { reply };
     if (followUps.length > 0) {
       payload.followUps = followUps;
-    }
-    if (isImageMode || images.length > 0) {
-      payload.images = images;
     }
 
     return new Response(JSON.stringify(payload), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (err) {
+    console.error(
+      `[mineiq-analyse] unhandled error=${scrubLogText(err instanceof Error ? err.message : String(err))}`,
+    );
     return new Response(
-      JSON.stringify({ error: err instanceof Error ? err.message : "Unexpected server error." }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      JSON.stringify({
+        code: "SERVICE_UNAVAILABLE",
+        error: NEUTRAL_BUSY_MESSAGE,
+      }),
+      { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   }
 });

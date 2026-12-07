@@ -626,19 +626,16 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     ).toBeInTheDocument()
   })
 
-  it('supports multimodal file attachments and AI image generation mode with Download PNG', async () => {
+  it('supports multimodal file attachments and keeps + tools menu focused on Attach and Context without Generate image', async () => {
     const user = userEvent.setup()
     saveAuthSession(TEST_SESSION)
-
-    const samplePngBase64 =
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
       Promise.resolve(
         new Response(
           JSON.stringify({
-            reply: 'Generated cross-section diagram of a sublevel open stope.',
-            images: [{ mimeType: 'image/png', data: samplePngBase64 }],
+            reply:
+              '## Pit Wall Inspection\n\nUploaded blast CSV and pit wall image reviewed cleanly.',
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
@@ -701,26 +698,29 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     })
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
 
+    // Verify + tools menu shows ONLY Attach (Files) and Context (no Generate image)
     await user.click(
       screen.getByRole('button', { name: 'Add files and more' }),
     )
-    await user.click(
-      await screen.findByRole('menuitemcheckbox', { name: /Generate image/i }),
-    )
     expect(
-      screen.getByRole('button', { name: 'Disable image generation' }),
+      await screen.findByRole('menuitem', { name: /Attach/i }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /Context/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Generate image/i),
+    ).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
 
     await user.type(
       screen.getByLabelText('Your question or operational problem'),
-      'Sublevel open stope cross-section',
+      'Inspect pit wall and blast CSV',
     )
-    await user.click(screen.getByRole('button', { name: /Generate visual/i }))
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
 
     await waitFor(() => {
-      expect(
-        screen.getByAltText('MINEIQ generated engineering visual 1'),
-      ).toBeInTheDocument()
+      expect(screen.getByText('Pit Wall Inspection')).toBeInTheDocument()
     })
 
     // Blob preview URL was revoked on submit while submitted message keeps clean thumbnail
@@ -732,13 +732,9 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       expect.stringMatching(/^data:image\/png;base64,/),
     )
 
-    expect(
-      screen.getByRole('button', { name: /Download PNG/i }),
-    ).toBeInTheDocument()
-
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
-    expect(sent.mode).toBe('image')
+    expect(sent.mode).toBe('text')
     expect(sent.attachments).toHaveLength(2)
     expect(sent.attachments[0].name).toBe('blast.csv')
     expect(sent.attachments[1].name).toBe('pit-wall.png')
@@ -1576,7 +1572,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(screen.getByText('Worked Blast Calculation')).toBeInTheDocument()
   })
 
-  it('silently auto-retries transient 503 OVERLOADED responses and surfaces actionable diagnostics for QUOTA_EXCEEDED without retrying', async () => {
+  it('silently auto-retries transient 503 OVERLOADED responses and masks upstream Gemini/billing/quota errors with a neutral MINEIQ message', async () => {
     const user = userEvent.setup()
     saveAuthSession(TEST_SESSION)
 
@@ -1604,7 +1600,7 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
         return new Response(
           JSON.stringify({
             code: 'QUOTA_EXCEEDED',
-            error: 'Daily quota reached',
+            error: 'Google Gemini API billing quota exceeded',
           }),
           { status: 429, headers: { 'Content-Type': 'application/json' } },
         )
@@ -1617,20 +1613,23 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     await user.type(input, 'Check ventilation velocity')
     await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
 
-    // First call returned 503 OVERLOADED -> client silently retries after 1500ms and succeeds
+    // First call returned 503 OVERLOADED -> client silently retries after 500ms and succeeds
     expect(
       await screen.findByText('Recovered Synthesis', {}, { timeout: 6000 }),
     ).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
-    // Second turn receives hard QUOTA_EXCEEDED -> does NOT retry and surfaces clear quota guidance
+    // Second turn receives upstream Gemini/billing/quota error -> renders clean neutral MINEIQ message with zero upstream footprint
     const followInput = screen.getByPlaceholderText('Ask MINEIQ')
     await user.type(followInput, 'Check pump head')
     await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/daily request quota or billing limit/i)
+    expect(alert).toHaveTextContent(
+      'MINEIQ Intelligence Synthesis is temporarily busy. Please try again in a moment.',
+    )
+    expect(alert.textContent).not.toMatch(/gemini|google|api|quota|billing/i)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })
