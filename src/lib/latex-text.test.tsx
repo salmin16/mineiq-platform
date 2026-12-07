@@ -2,7 +2,11 @@ import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { StructuredReply } from '@/components/app/structured-reply'
-import { normalizeLatexText, normalizeMathDelimiters } from '@/lib/latex-text'
+import {
+  normalizeLatexText,
+  normalizeMathAndBlockFormatting,
+  normalizeMathDelimiters,
+} from '@/lib/latex-text'
 import { sanitizeSharePlainText } from '@/lib/workspace-share'
 import { markdownToSpokenText } from '@/lib/workspace-voice'
 
@@ -66,5 +70,38 @@ describe('KaTeX formula rendering and LaTeX plain-text normalization', () => {
     expect(normalizeMathDelimiters('Formula: \\(PF = \\frac{Q}{V}\\)')).toBe(
       'Formula: $PF = \\frac{Q}{V}$',
     )
+  })
+
+  it('separates glued display math blocks and headings onto dedicated lines so KaTeX and Markdown headings render cleanly without breaking tables', () => {
+    const glued = [
+      'Calculate charge mass: $$M_e = q_l \\times L_c = 8.17 \\times 8.2 = 67.0 \\text{ kg}$$### **Rock Volume ($V_r$)**',
+      'Compute volume: $$V_r = B \\times S \\times H$$ $$PF = \\frac{M_e}{V_r}$$',
+      'Check bench geometry.### **Powder Factor Check**',
+      'Inline LaTeX: \\(q_l = 9.81\\) and block \\[PF = 0.65 \\text{ kg/m}^3\\]',
+      '| Parameter | Formula |',
+      '| --- | --- |',
+      '| Powder factor | $$PF = M_e / V_r$$ |',
+    ].join('\n')
+
+    const normalized = normalizeMathAndBlockFormatting(glued)
+    expect(normalized).not.toContain('$$###')
+    expect(normalized).not.toContain('$$ $$')
+
+    const { container } = render(<StructuredReply text={glued} />)
+
+    // All display equations render via KaTeX rather than raw $$ text
+    expect(container.querySelectorAll('.katex-display').length).toBeGreaterThanOrEqual(4)
+    expect(container.textContent).not.toContain('$$M_e')
+    expect(container.textContent).not.toContain('### **Rock Volume')
+
+    // Glued headings render as real heading elements
+    const headingTexts = Array.from(
+      container.querySelectorAll('h3, h4'),
+    ).map((el) => el.textContent ?? '')
+    expect(headingTexts.some((t) => /Rock Volume/i.test(t))).toBe(true)
+    expect(headingTexts.some((t) => /Powder Factor Check/i.test(t))).toBe(true)
+
+    // Markdown table stays intact with rendered inline math inside cell
+    expect(container.querySelector('table')).not.toBeNull()
   })
 })

@@ -4,7 +4,10 @@ import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 
-import { normalizeLatexText, normalizeMathDelimiters } from '@/lib/latex-text'
+import {
+  normalizeLatexText,
+  normalizeMathAndBlockFormatting,
+} from '@/lib/latex-text'
 
 export type Block =
   | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
@@ -363,7 +366,7 @@ const MARKDOWN_COMPONENTS: Components = {
  * math ($...$ and $$...$$) safely (throwOnError: false, trust: false, no raw HTML).
  */
 export function StructuredReply({ text }: { text: string }) {
-  const prepared = normalizeMathDelimiters(normalizeBreaks(text))
+  const prepared = normalizeMathAndBlockFormatting(normalizeBreaks(text))
 
   return (
     <div className="mineiq-prose min-w-0 space-y-4 break-words">

@@ -226,6 +226,71 @@ export function normalizeMathDelimiters(markdown: string): string {
 }
 
 /**
+ * Prepares Markdown + LaTeX for remark-math and rehype-katex rendering:
+ * - Converts \(...\) -> $...$ and \[...\] -> $$...$$ outside code blocks.
+ * - Converts $$...$$ inside Markdown table rows into inline $...$ so tables never break.
+ * - Separates glued $$...$$ display blocks onto their own dedicated lines.
+ * - Separates glued Markdown headings (##, ###, ####) onto their own dedicated lines
+ *   so patterns like `$$M_e = ...$$### **Rock Volume ($V_r$)**` render cleanly.
+ */
+export function normalizeMathAndBlockFormatting(markdown: string): string {
+  const normalized = markdown.replace(/\r\n/g, '\n')
+  const segments = normalized.split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+
+  return segments
+    .map((segment, index) => {
+      // Odd indices are fenced/inline code — preserve untouched
+      if (index % 2 === 1) return segment
+
+      // Step 1: Convert standard LaTeX delimiters \(...\) and \[...\]
+      let out = segment
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_m, expr: string) => {
+          const clean = expr.trim()
+          return clean ? `\n\n$$\n${clean}\n$$\n\n` : ''
+        })
+        .replace(/\\\((.+?)\\\)/g, (_m, expr: string) => `$${expr.trim()}$`)
+
+      // Step 2: Inside Markdown table rows, keep $$...$$ inline as $...$ so pipe tables stay valid
+      out = out
+        .split('\n')
+        .map((line) => {
+          if (/^\s*\|.*\|\s*$/.test(line)) {
+            return line.replace(
+              /\$\$([^$\n]+?)\$\$/g,
+              (_m, expr: string) => `$${expr.trim()}$`,
+            )
+          }
+          return line
+        })
+        .join('\n')
+
+      // Step 3: Ensure every $$...$$ display math block sits on its own dedicated lines
+      out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => {
+        const clean = expr.trim()
+        return clean ? `\n\n$$\n${clean}\n$$\n\n` : ''
+      })
+
+      // Step 4: Ensure glued Markdown headings (##..###### + space) start on their own line
+      out = out
+        .split('\n')
+        .map((line) => {
+          if (
+            /^\s*(?:>\s*)?#{1,6}\s/.test(line) ||
+            /^\s*\|.*\|\s*$/.test(line)
+          ) {
+            return line
+          }
+          return line.replace(/(\S)[ \t]*(#{2,6}\s+)/g, '$1\n\n$2')
+        })
+        .join('\n')
+
+      // Clean excessive blank lines created by adjacent block separations
+      return out.replace(/\n{3,}/g, '\n\n')
+    })
+    .join('')
+}
+
+/**
  * Converts Markdown containing inline ($...$) or display ($$...$$) LaTeX equations
  * into clean, human-readable text while preserving surrounding structure.
  */
