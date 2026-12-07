@@ -3,6 +3,7 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase'
 import type { ChatMessage, ConversationSession } from '@/lib/workspace-sessions'
 import {
   recordShareFootprint,
+  sanitizeSharePlainText,
   sanitizeSharedText,
 } from '@/lib/workspace-share'
 
@@ -145,6 +146,20 @@ export function buildSocialShareLinks(params: {
   ]
 }
 
+export function buildCleanShareExcerpt(
+  record: Pick<SharedChatRecord, 'title' | 'messages'>,
+  maxLen = 180,
+): string {
+  const firstAssistant = record.messages.find((m) => m.role === 'assistant')
+  const firstUser = record.messages.find((m) => m.role === 'user')
+  const source = firstAssistant?.content || firstUser?.content || record.title
+  const plain = sanitizeSharePlainText(source)
+  if (!plain) return sanitizeSharePlainText(record.title)
+  if (plain.length <= maxLen) return plain
+  const sliced = plain.slice(0, maxLen)
+  const lastSpace = sliced.lastIndexOf(' ')
+  return `${(lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).trim()}…`
+}
 /**
  * Strips auth tokens, emails, system prompts, error messages, attachments, and
  * internal metadata from a conversation session, keeping only title, messages and timestamps.
@@ -312,7 +327,7 @@ export function prepareSharedChatSnapshotSync(
   const nowIso = new Date().toISOString()
   const token = existingRecord ? existingRecord.token : generateShareToken()
   const cleanTitle =
-    sanitizeSharedText(session.title).slice(0, 120) || 'MINEIQ conversation'
+    sanitizeSharePlainText(session.title).slice(0, 120) || 'MINEIQ conversation'
   const sanitizedMessages = buildSanitizedSharedMessages(session)
 
   const record: SharedChatRecord = {
@@ -386,7 +401,7 @@ export function prepareSharedTurnSnapshotSync(params: {
   }
 
   const derivedTitle = cleanQuestion
-    ? cleanQuestion.replace(/\s+/g, ' ').trim().slice(0, 80)
+    ? sanitizeSharePlainText(cleanQuestion).slice(0, 80)
     : 'MINEIQ question and answer'
 
   const record: SharedChatRecord = {
@@ -568,7 +583,7 @@ export async function fetchSharedChatByToken(
             record: {
               token,
               title:
-                sanitizeSharedText(String(row.title || '')).slice(0, 120) ||
+                sanitizeSharePlainText(String(row.title || '')).slice(0, 120) ||
                 'MINEIQ conversation',
               messages: safeMessages,
               createdAt:
@@ -597,7 +612,7 @@ export async function fetchSharedChatByToken(
       record: {
         ...localRecord,
         title:
-          sanitizeSharedText(localRecord.title).slice(0, 120) ||
+          sanitizeSharePlainText(localRecord.title).slice(0, 120) ||
           'MINEIQ conversation',
         messages: localRecord.messages
           .map((m) => ({
@@ -650,6 +665,7 @@ export async function copyPublicShareUrl(url: string): Promise<boolean> {
 
 export async function sharePublicLinkViaNativeBrowser(params: {
   title: string
+  text?: string
   url: string
 }): Promise<'shared' | 'cancelled' | 'unsupported' | 'failed'> {
   if (
@@ -663,10 +679,20 @@ export async function sharePublicLinkViaNativeBrowser(params: {
   }
 
   try {
-    await navigator.share({
-      title: `MINEIQ — ${sanitizeSharedText(params.title).slice(0, 100)}`,
+    const cleanTitle =
+      sanitizeSharePlainText(params.title).slice(0, 100) ||
+      'MINEIQ conversation'
+    const cleanText = params.text
+      ? sanitizeSharePlainText(params.text).slice(0, 220)
+      : undefined
+    const shareData: ShareData = {
+      title: `MINEIQ — ${cleanTitle}`,
       url: params.url,
-    })
+    }
+    if (cleanText) {
+      shareData.text = cleanText
+    }
+    await navigator.share(shareData)
     recordShareFootprint({ method: 'native-share', scope: 'full' })
     return 'shared'
   } catch (err) {

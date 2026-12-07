@@ -55,6 +55,7 @@ import { logActivity } from '@/lib/activity'
 import { getUserDisplayProfile, useAuth } from '@/lib/auth'
 import { KIND_LABEL, analyseQuery } from '@/lib/intake'
 import {
+  buildCleanShareExcerpt,
   prepareSharedTurnSnapshotSync,
   sharePublicLinkViaNativeBrowser,
   syncSharedChatToSupabase,
@@ -860,6 +861,7 @@ export function WorkspacePage() {
       if (isMobileSharePreferred()) {
         void sharePublicLinkViaNativeBrowser({
           title: prepared.record.title,
+          text: buildCleanShareExcerpt(prepared.record, 180),
           url: prepared.url,
         }).then((outcome) => {
           if (outcome === 'shared') {

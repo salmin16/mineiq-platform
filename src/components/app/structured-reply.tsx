@@ -33,7 +33,15 @@ function isTableSeparator(line: string): boolean {
 }
 
 export function parseStructuredReply(input: string): Block[] {
-  const lines = input.replace(/\r\n/g, '\n').split('\n')
+  const normalizedInput = input
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      const isTableLine = /^\s*\|.*\|\s*$/.test(line)
+      return line.replace(/<br\s*\/?>/gi, isTableLine ? '; ' : '\n')
+    })
+    .join('\n')
+  const lines = normalizedInput.split('\n')
   const blocks: Block[] = []
   let i = 0
 

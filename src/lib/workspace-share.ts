@@ -83,9 +83,61 @@ export function sanitizeSharedText(raw: string): string {
   for (const { pattern, replacement } of SENSITIVE_PATTERNS) {
     clean = clean.replace(pattern, replacement)
   }
-  return clean
-    .replace(/\r\n/g, '\n')
+
+  // Normalize line endings first so per-line HTML cleanup preserves Markdown tables
+  clean = clean.replace(/\r\n/g, '\n')
+
+  const cleanedLines = clean.split('\n').map((line) => {
+    const isTableLine = /^\s*\|.*\|\s*$/.test(line)
+    let next = line
+      // Convert <br> inside table cells to a clean separator so table structure stays intact
+      .replace(/<br\s*\/?>/gi, isTableLine ? '; ' : '\n')
+      .replace(/<\/(?:p|div|li|h[1-6])>/gi, isTableLine ? '; ' : '\n')
+      .replace(/<\/?(?:tr|thead|tbody|table)[^>]*>/gi, '\n')
+      .replace(/<\/?(?:td|th)[^>]*>/gi, ' ')
+      // Strip all remaining raw HTML tags cleanly
+      .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+      // Decode common HTML entities into clean text (React JSX escapes safely on render)
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&amp;/gi, '&')
+
+    if (isTableLine) {
+      next = next.replace(/[ \t]{2,}/g, ' ')
+    }
+    return next
+  })
+
+  return cleanedLines
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/**
+ * Produces clean, readable plain text with zero raw HTML or Markdown syntax
+ * for share titles, modal preview excerpts and native navigator.share descriptions.
+ */
+export function sanitizeSharePlainText(raw: string): string {
+  return sanitizeSharedText(raw)
+    .replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^[-*•]\s+/gm, '')
+    .replace(/^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*$/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/_([^_\n]+)_/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\s+/g, ' ')
     .trim()
 }
 

@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  buildCleanShareExcerpt,
   buildSocialShareLinks,
   copyPublicShareUrl,
   prepareSharedChatSnapshotSync,
@@ -142,6 +143,11 @@ export function ShareChatDialog({
     [record, url],
   )
 
+  const cleanExcerpt = useMemo(
+    () => (record && !record.revoked ? buildCleanShareExcerpt(record, 140) : ''),
+    [record],
+  )
+
   const nativeShareAvailable = canUseNativeShare()
 
   const handleCopyLink = async () => {
@@ -163,6 +169,7 @@ export function ShareChatDialog({
     if (!record || record.revoked || !url) return
     const outcome = await sharePublicLinkViaNativeBrowser({
       title: record.title,
+      text: cleanExcerpt,
       url,
     })
     if (outcome === 'shared') {
@@ -229,23 +236,23 @@ export function ShareChatDialog({
         }
       }}
     >
-      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-1.5rem)] gap-3.5 rounded-2xl border-border/80 bg-card p-4 sm:max-w-md sm:p-5">
-        <DialogHeader className="gap-1.5 pr-6 text-left">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-1.5rem)] gap-3.5 overflow-x-hidden rounded-2xl border border-border bg-card p-4 shadow-lg sm:max-w-md sm:p-5">
+        <DialogHeader className="min-w-0 gap-1 pr-7 text-left">
           <div className="flex items-center gap-2">
             <LogoMark className="size-5 shrink-0" />
             <span className="font-data text-[0.7rem] font-medium tracking-[0.18em] text-foreground">
               MINE<span className="text-gold-strong">IQ</span>
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-muted/50 px-2 py-0.5 text-[0.65rem] font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/70 px-2 py-0.5 text-[0.65rem] font-medium text-foreground/80">
               <Globe className="size-2.5 text-gold-strong" aria-hidden="true" />
               Public link
             </span>
           </div>
-          <DialogTitle className="text-base font-medium text-foreground sm:text-lg">
+          <DialogTitle className="pt-0.5 text-base font-medium text-foreground sm:text-lg">
             Shareable public link
           </DialogTitle>
           {record && !record.revoked ? (
-            <DialogDescription className="truncate text-xs text-muted-foreground">
+            <DialogDescription className="truncate text-xs font-medium text-foreground/80">
               {record.title}
             </DialogDescription>
           ) : (
@@ -257,10 +264,10 @@ export function ShareChatDialog({
 
         {record ? (
           record.revoked ? (
-            <div className="space-y-3">
-              <div className="flex items-start gap-2.5 rounded-xl border border-border/75 bg-muted/40 p-3 text-xs">
+            <div className="min-w-0 space-y-3">
+              <div className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/45 p-3 text-xs">
                 <Link2Off
-                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  className="mt-0.5 size-4 shrink-0 text-foreground/70"
                   aria-hidden="true"
                 />
                 <div>
@@ -279,7 +286,7 @@ export function ShareChatDialog({
                   variant="outline"
                   size="sm"
                   onClick={onClose}
-                  className="h-9 text-xs"
+                  className="min-h-[38px] text-xs sm:min-h-8"
                 >
                   Close
                 </Button>
@@ -287,16 +294,26 @@ export function ShareChatDialog({
                   type="button"
                   size="sm"
                   onClick={handleCreateNewLink}
-                  className="h-9 bg-graphite text-xs text-graphite-foreground hover:bg-graphite-2"
+                  className="min-h-[38px] bg-graphite text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8"
                 >
                   <RefreshCw className="size-3.5 text-gold" /> Create new link
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
+              {/* Clean sanitized preview excerpt (zero HTML/Markdown artifacts) */}
+              {cleanExcerpt && cleanExcerpt !== record.title ? (
+                <p
+                  aria-label="Sanitized share excerpt"
+                  className="line-clamp-2 rounded-lg border border-border/75 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/85"
+                >
+                  {cleanExcerpt}
+                </p>
+              ) : null}
+
               {/* Compact inline URL field + Copy link button */}
-              <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-border/80 bg-muted/30 p-1 pl-2.5">
+              <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-border bg-background p-1 pl-2.5">
                 <input
                   type="text"
                   readOnly
@@ -324,7 +341,7 @@ export function ShareChatDialog({
               </div>
 
               {/* Concise responsible-sharing note */}
-              <p className="flex items-start gap-2 rounded-lg bg-muted/35 px-2.5 py-2 text-[0.72rem] leading-snug text-muted-foreground">
+              <p className="flex items-start gap-2 rounded-lg bg-muted/45 px-2.5 py-2 text-[0.72rem] leading-snug text-foreground/75">
                 <ShieldCheck
                   className="mt-0.5 size-3.5 shrink-0 text-gold-strong"
                   aria-hidden="true"
@@ -353,55 +370,67 @@ export function ShareChatDialog({
                         scope: 'full',
                       })
                     }
-                    className="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-border/75 bg-background px-1 py-1.5 text-center transition-colors hover:border-border hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                    className="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-border bg-background px-1 py-1.5 text-center transition-colors hover:border-foreground/30 hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
                   >
                     <SocialBadgeIcon id={item.id} />
-                    <span className="max-w-full truncate text-[0.62rem] font-medium text-muted-foreground">
+                    <span className="max-w-full truncate text-[0.64rem] font-medium text-foreground/80">
                       {item.label}
                     </span>
                   </a>
                 ))}
               </div>
 
-              {/* Compact single-row footer controls */}
-              <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
-                <div className="flex items-center gap-2">
-                  <Link
-                    to="/share/$token"
-                    params={{ token: record.token }}
-                    onClick={onClose}
-                    className="inline-flex h-8 items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              {/* High-contrast, balanced footer controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="min-h-[38px] border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted sm:min-h-8"
                   >
-                    <ExternalLink className="size-3.5" aria-hidden="true" />
-                    <span>Open view</span>
-                  </Link>
+                    <Link
+                      to="/share/$token"
+                      params={{ token: record.token }}
+                      onClick={onClose}
+                    >
+                      <ExternalLink
+                        className="size-3.5 text-gold-strong"
+                        aria-hidden="true"
+                      />
+                      <span>Open view</span>
+                    </Link>
+                  </Button>
+
                   {nativeShareAvailable ? (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="outline"
                       onClick={() => void handleNativeShare()}
-                      className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      className="min-h-[38px] border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted sm:min-h-8"
                     >
                       <Share2
                         className="size-3.5 text-gold-strong"
                         aria-hidden="true"
                       />
                       <span>Device</span>
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
 
                 <Button
                   type="button"
                   size="sm"
-                  variant="ghost"
+                  variant="outline"
                   disabled={revoking}
                   onClick={() => void handleRevoke()}
-                  className="h-8 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="min-h-[38px] border-destructive/35 bg-destructive/8 px-3 text-xs font-medium text-destructive hover:border-destructive/50 hover:bg-destructive/15 hover:text-destructive sm:min-h-8"
                 >
                   {revoking ? (
                     <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                   ) : (
-                    <Link2Off className="size-3.5" />
+                    <Link2Off className="size-3.5" aria-hidden="true" />
                   )}
                   <span>{revoking ? 'Revoking…' : 'Revoke link'}</span>
                 </Button>

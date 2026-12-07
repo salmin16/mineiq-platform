@@ -38,6 +38,7 @@ import {
 } from '@/config/environments'
 import { getUserDisplayProfile, signOut, useAuth } from '@/lib/auth'
 import {
+  buildCleanShareExcerpt,
   prepareSharedChatSnapshotSync,
   sharePublicLinkViaNativeBrowser,
   syncSharedChatToSupabase,
@@ -217,6 +218,7 @@ export function SidebarNav({
     if (isMobileSharePreferred()) {
       void sharePublicLinkViaNativeBrowser({
         title: prepared.record.title,
+        text: buildCleanShareExcerpt(prepared.record, 180),
         url: prepared.url,
       }).then((outcome) => {
         if (outcome === 'shared') {

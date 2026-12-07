@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SHARED_CHATS_STORAGE_KEY,
   SHARED_SESSION_MAP_KEY,
+  buildCleanShareExcerpt,
   buildSocialShareLinks,
   fetchSharedChatByToken,
   generateShareToken,
@@ -11,6 +12,7 @@ import {
   prepareSharedChatSnapshotSync,
   prepareSharedTurnSnapshotSync,
   revokeSharedChatLink,
+  sharePublicLinkViaNativeBrowser,
 } from '@/lib/shared-chats'
 import {
   DEFAULT_WORKSPACE_CONTEXT,
@@ -126,26 +128,52 @@ describe('shared-chats public link store and security checks', () => {
     ).toEqual([])
   })
 
-  it('creates a sanitized single question and answer turn share snapshot', async () => {
+  it('creates a sanitized single question and answer turn share snapshot free of raw br, HTML or stray Markdown', async () => {
     const prepared = prepareSharedTurnSnapshotSync({
       question:
-        'Check CIL recovery with Bearer secret_turn_token_987654321098765',
+        'Check **CIL recovery** <br/> with Bearer secret_turn_token_987654321098765',
       questionTimestamp: 1_700_000_000_100,
       assistantMessage: {
         id: 'a-turn-1',
         role: 'assistant',
-        content: 'Target grind P80 is 75 microns with 92% recovery.',
+        content:
+          '## Recovery Summary\n\nTarget **grind P80** is 75 microns.<br>Check <b>cyanide</b> levels.<br/>| Metric | Value |\n| --- | --- |\n| Recovery | 92%<br>typical |',
         timestamp: 1_700_000_000_200,
       },
     })
 
     expect(isValidShareToken(prepared.record.token)).toBe(true)
     expect(prepared.record.messages).toHaveLength(2)
+    expect(prepared.record.title).not.toContain('**')
+    expect(prepared.record.title).not.toContain('<br')
     expect(prepared.record.messages[0].role).toBe('user')
     expect(prepared.record.messages[0].content).not.toContain(
       'secret_turn_token_987654321098765',
     )
+    expect(prepared.record.messages[1].content).not.toMatch(/<br/i)
+    expect(prepared.record.messages[1].content).not.toContain('<b>')
     expect(prepared.record.messages[1].content).toContain('75 microns')
+
+    const excerpt = buildCleanShareExcerpt(prepared.record)
+    expect(excerpt).not.toMatch(/<br|##|\*\*|\|/)
+    expect(excerpt).toContain('Target grind P80 is 75 microns.')
+
+    const shareMock = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'share', {
+      value: shareMock,
+      configurable: true,
+    })
+    const outcome = await sharePublicLinkViaNativeBrowser({
+      title: prepared.record.title,
+      text: excerpt,
+      url: prepared.url,
+    })
+    expect(outcome).toBe('shared')
+    expect(shareMock).toHaveBeenCalledWith({
+      title: expect.stringContaining('MINEIQ —'),
+      text: excerpt,
+      url: prepared.url,
+    })
 
     const resolved = await fetchSharedChatByToken(prepared.record.token)
     expect(resolved.status).toBe('ready')
