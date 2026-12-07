@@ -1,9 +1,11 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   FileCode2,
@@ -13,6 +15,8 @@ import {
   Image as ImageIcon,
   Loader2,
   Paperclip,
+  Pencil,
+  Plus,
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
@@ -309,6 +313,13 @@ export function WorkspacePage() {
         targetSession = existing
           ? {
               ...existing,
+              title:
+                baseMessages.length === 1 &&
+                existing.messages[0] &&
+                existing.title ===
+                  generateSessionTitle(existing.messages[0].content)
+                  ? generateSessionTitle(text)
+                  : existing.title,
               updatedAt: now,
               context: effectiveContext,
               messages: baseMessages,
@@ -586,6 +597,29 @@ export function WorkspacePage() {
     })
   }
 
+  const handleEditUserMessage = (messageIndex: number, editedText: string) => {
+    if (!activeSession || isAnalysing) return
+    const cleaned = editedText.trim()
+    if (!cleaned) return
+    const original = activeSession.messages[messageIndex]
+    if (!original || original.role !== 'user') return
+
+    const updatedUserMessage: ChatMessage = {
+      ...original,
+      content: cleaned,
+    }
+    const truncatedMessages = [
+      ...activeSession.messages.slice(0, messageIndex),
+      updatedUserMessage,
+    ]
+
+    void sendMessage(cleaned, {
+      retrySessionId: activeSession.id,
+      retryPriorMessages: truncatedMessages,
+      overrideContext: activeSession.context,
+    })
+  }
+
   const updateContextField = <K extends keyof WorkspaceContextSnapshot>(
     key: K,
     value: WorkspaceContextSnapshot[K],
@@ -726,7 +760,7 @@ export function WorkspacePage() {
             placeholder={
               imageMode
                 ? 'Describe the mining schematic, cross-section or engineering visual to generate…'
-                : 'Ask a mining question or drop files to analyse…'
+                : 'Ask MINEIQ'
             }
           />
         </div>
@@ -741,36 +775,14 @@ export function WorkspacePage() {
             {messages.map((message, index) => {
               if (message.role === 'user') {
                 return (
-                  <div key={message.id} className="flex justify-end">
-                    <div className="min-w-0 max-w-[92%] space-y-2.5 rounded-2xl border border-border/60 bg-muted/60 px-4 py-3 text-[0.94rem] leading-relaxed break-words text-foreground sm:max-w-[85%] sm:px-5 sm:py-3.5">
-                      {message.attachments && message.attachments.length > 0 ? (
-                        <ul
-                          className="flex flex-wrap gap-1.5"
-                          aria-label="Attached files"
-                        >
-                          {message.attachments.map((file) => {
-                            const Icon = getAttachmentIcon(file.kind)
-                            return (
-                              <li
-                                key={file.id}
-                                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground/85"
-                              >
-                                <Icon
-                                  className="size-3.5 shrink-0 text-gold-strong"
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate">{file.name}</span>
-                                <span className="shrink-0 font-data text-[0.68rem] text-muted-foreground">
-                                  {formatFileSize(file.size)}
-                                </span>
-                              </li>
-                            )
-                          })}
-                        </ul>
-                      ) : null}
-                      <p className="whitespace-pre-wrap">{message.content}</p>
-                    </div>
-                  </div>
+                  <UserMessageTurn
+                    key={message.id}
+                    message={message}
+                    disabled={isAnalysing}
+                    onSaveEdit={(nextText) =>
+                      handleEditUserMessage(index, nextText)
+                    }
+                  />
                 )
               }
 
@@ -863,12 +875,193 @@ export function WorkspacePage() {
               placeholder={
                 imageMode
                   ? 'Describe the diagram or visual to generate for this conversation…'
-                  : 'Ask a follow-up question, attach files, or add site details…'
+                  : 'Ask MINEIQ'
               }
             />
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+function UserMessageTurn({
+  message,
+  disabled,
+  onSaveEdit,
+}: {
+  message: ChatMessage
+  disabled?: boolean
+  onSaveEdit: (nextContent: string) => void
+}) {
+  const [isEditing, setIsEditing] = useState(false)
+  const [editDraft, setEditDraft] = useState(message.content)
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isEditing) return
+    const frameId = window.requestAnimationFrame(() => {
+      editTextareaRef.current?.focus()
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [isEditing])
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content)
+      setCopied(true)
+      toast.success('Question copied to clipboard')
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      toast.error('Could not copy automatically. Select and copy the text.')
+    }
+  }
+
+  const handleBeginEdit = () => {
+    setEditDraft(message.content)
+    setIsEditing(true)
+  }
+
+  const handleCancelEdit = () => {
+    setIsEditing(false)
+    setEditDraft(message.content)
+  }
+
+  const handleSubmitEdit = () => {
+    const cleaned = editDraft.trim()
+    if (!cleaned || disabled) return
+    setIsEditing(false)
+    onSaveEdit(cleaned)
+  }
+
+  if (isEditing) {
+    return (
+      <div className="flex justify-end">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            handleSubmitEdit()
+          }}
+          className="w-full min-w-0 rounded-2xl border border-border bg-card p-3 shadow-xs sm:max-w-[90%] sm:p-4"
+        >
+          <Label htmlFor={`edit-msg-${message.id}`} className="sr-only">
+            Edit your question
+          </Label>
+          <Textarea
+            ref={editTextareaRef}
+            id={`edit-msg-${message.id}`}
+            aria-label="Edit your question"
+            value={editDraft}
+            onChange={(e) => setEditDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                handleCancelEdit()
+              } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                handleSubmitEdit()
+              }
+            }}
+            rows={3}
+            maxLength={4000}
+            className="min-h-20 resize-none border-0 bg-transparent px-1 text-base leading-relaxed shadow-none focus-visible:ring-0 sm:text-[0.94rem]"
+          />
+          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-2.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleCancelEdit}
+              className="min-h-[38px] text-xs sm:min-h-8 sm:h-8"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={disabled || !editDraft.trim()}
+              className="min-h-[38px] bg-graphite text-xs text-graphite-foreground hover:bg-graphite-2 sm:min-h-8 sm:h-8"
+            >
+              Save and regenerate
+              <ArrowUp className="size-3.5 text-gold" />
+            </Button>
+          </div>
+        </form>
+      </div>
+    )
+  }
+
+  return (
+    <div className="group flex flex-col items-end gap-1">
+      <div className="min-w-0 max-w-[92%] space-y-2.5 rounded-2xl border border-border/60 bg-muted/60 px-4 py-3 text-[0.94rem] leading-relaxed break-words text-foreground sm:max-w-[85%] sm:px-5 sm:py-3.5">
+        {message.attachments && message.attachments.length > 0 ? (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Attached files">
+            {message.attachments.map((file) => {
+              const Icon = getAttachmentIcon(file.kind)
+              return (
+                <li
+                  key={file.id}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground/85"
+                >
+                  <Icon
+                    className="size-3.5 shrink-0 text-gold-strong"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{file.name}</span>
+                  <span className="shrink-0 font-data text-[0.68rem] text-muted-foreground">
+                    {formatFileSize(file.size)}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+        <p className="whitespace-pre-wrap">{message.content}</p>
+      </div>
+
+      <div className="flex items-center gap-1 pr-1 opacity-90 transition-opacity focus-within:opacity-100 motion-reduce:transition-none sm:opacity-0 sm:group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          aria-label="Copy question"
+          className="inline-flex min-h-[34px] items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:min-h-7"
+        >
+          {copied ? (
+            <>
+              <Check className="size-3.5 text-success" aria-hidden="true" />
+              <span>Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy className="size-3.5" aria-hidden="true" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={handleBeginEdit}
+          aria-label="Edit question"
+          className="inline-flex min-h-[34px] items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-7"
+        >
+          <Pencil className="size-3.5" aria-hidden="true" />
+          <span>Edit</span>
+        </button>
+      </div>
     </div>
   )
 }
@@ -1210,9 +1403,17 @@ function WorkspaceComposer({
   onResetContext: () => void
   placeholder: string
 }) {
-  const [contextOpen, setContextOpen] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [toolsView, setToolsView] = useState<'menu' | 'context'>('menu')
   const [isDragging, setIsDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleToolsOpenChange = (open: boolean) => {
+    setToolsOpen(open)
+    if (!open) {
+      setToolsView('menu')
+    }
+  }
 
   const activeBadges = useMemo(() => {
     const badges: { id: string; label: string; title: string }[] = []
@@ -1312,12 +1513,29 @@ function WorkspaceComposer({
         }}
       />
 
-      {/* Removable attachment chips */}
-      {attachments.length > 0 || isParsingFiles ? (
+      {/* Removable active mode and attachment chips */}
+      {attachments.length > 0 || isParsingFiles || imageMode ? (
         <div
           className="mb-2 flex flex-wrap items-center gap-1.5 px-1"
-          aria-label="Pending attachments"
+          aria-label="Active tools and attachments"
         >
+          {imageMode ? (
+            <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-gold/45 bg-gold-soft/75 py-1 pr-1 pl-2.5 text-xs font-medium text-gold-foreground">
+              <ImageIcon
+                className="size-3.5 shrink-0 text-gold-strong"
+                aria-hidden="true"
+              />
+              <span>Generate image</span>
+              <button
+                type="button"
+                onClick={onToggleImageMode}
+                aria-label="Disable image generation"
+                className="rounded p-0.5 text-gold-foreground/75 hover:bg-background/70 hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          ) : null}
           {attachments.map((file) => {
             const Icon = getAttachmentIcon(file.kind)
             return (
@@ -1375,184 +1593,247 @@ function WorkspaceComposer({
       />
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={disabled || isParsingFiles}
-            onClick={() => fileInputRef.current?.click()}
-            title="Attach images, PDF, Word, Excel, CSV, TXT or Markdown (up to 10 MB each)"
-            className="min-h-[40px] px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-8 sm:h-8 sm:px-2.5"
-          >
-            <Paperclip className="size-3.5" /> Attach
-          </Button>
-
-          <Popover open={contextOpen} onOpenChange={setContextOpen}>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Popover open={toolsOpen} onOpenChange={handleToolsOpenChange}>
             <PopoverTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                aria-expanded={contextOpen}
+                size="icon"
+                disabled={disabled}
+                aria-label="Open workspace tools"
+                aria-expanded={toolsOpen}
                 className={cn(
-                  'min-h-[40px] px-2 text-xs sm:min-h-8 sm:h-8 sm:px-2.5',
-                  hasCustomContext
-                    ? 'bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
-                    : 'text-muted-foreground hover:text-foreground',
+                  'relative min-h-[40px] min-w-[40px] rounded-lg border transition-colors sm:min-h-8 sm:min-w-8 sm:size-8',
+                  imageMode || hasCustomContext
+                    ? 'border-gold/50 bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
+                    : 'border-border/75 bg-background text-muted-foreground hover:border-border hover:bg-muted/60 hover:text-foreground',
                 )}
               >
-                <SlidersHorizontal className="size-3.5" />
-                Context
+                <Plus className="size-4" aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent
               align="start"
               sideOffset={8}
               collisionPadding={12}
-              className="w-[min(20rem,calc(100vw-2rem))] rounded-xl border-border/80 bg-card p-4 shadow-md"
+              className={cn(
+                'rounded-xl border-border/80 bg-card shadow-md',
+                toolsView === 'context'
+                  ? 'w-[min(20rem,calc(100vw-2rem))] p-4'
+                  : 'w-56 max-w-[calc(100vw-2rem)] p-1.5',
+              )}
             >
-              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    Workspace context
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Optional parameters sent with your prompt.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setContextOpen(false)}
-                  aria-label="Close context menu"
-                  className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <X className="size-4" />
-                </button>
-              </div>
-
-              <div className="mt-3.5 space-y-3">
-                <div className="space-y-1">
-                  <Label htmlFor="ws-env" className="text-xs">
-                    Environment
-                  </Label>
-                  <select
-                    id="ws-env"
-                    value={context.environment}
-                    onChange={(e) => onEnvironmentChange(e.target.value)}
-                    className={selectClass}
-                  >
-                    <option value="auto">Automatic</option>
-                    {ENVIRONMENTS.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.shortName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="ws-spec" className="text-xs">
-                    Specialist
-                  </Label>
-                  <select
-                    id="ws-spec"
-                    value={context.specialist}
-                    onChange={(e) => onSpecialistChange(e.target.value)}
-                    className={selectClass}
-                  >
-                    <option value="auto">Automatic routing</option>
-                    {SPECIALISTS.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {formatLabel(s.name)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="ws-proj" className="text-xs">
-                    Project
-                  </Label>
-                  <select
-                    id="ws-proj"
-                    value={context.project}
-                    onChange={(e) => onProjectChange(e.target.value)}
-                    className={selectClass}
-                  >
-                    <option value="none">No project</option>
-                    {SAMPLE_PROJECTS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} (sample)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <Label htmlFor="ws-level" className="text-xs">
-                    Experience level
-                  </Label>
-                  <select
-                    id="ws-level"
-                    value={context.level}
-                    onChange={(e) =>
-                      onLevelChange(e.target.value as ExperienceLevel)
-                    }
-                    className={selectClass}
-                  >
-                    {EXPERIENCE_LEVELS.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
-                {hasCustomContext ? (
-                  <Button
+              {toolsView === 'menu' ? (
+                <div role="menu" aria-label="Workspace tools" className="space-y-0.5">
+                  <button
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={onResetContext}
-                    className="h-9 px-2 text-xs text-muted-foreground sm:h-8"
+                    role="menuitem"
+                    disabled={disabled || isParsingFiles}
+                    onClick={() => {
+                      handleToolsOpenChange(false)
+                      fileInputRef.current?.click()
+                    }}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9"
                   >
-                    <RotateCcw className="size-3.5" /> Reset
-                  </Button>
-                ) : (
-                  <span />
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setContextOpen(false)}
-                  className="h-9 bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2 sm:h-8"
-                >
-                  Done
-                </Button>
-              </div>
+                    <Paperclip
+                      className="size-4 shrink-0 text-gold-strong"
+                      aria-hidden="true"
+                    />
+                    <span className="flex-1">Attach</span>
+                    <span className="text-[0.68rem] text-muted-foreground">
+                      Files
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setToolsView('context')}
+                    className="flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
+                  >
+                    <SlidersHorizontal
+                      className="size-4 shrink-0 text-gold-strong"
+                      aria-hidden="true"
+                    />
+                    <span className="flex-1">Context</span>
+                    {hasCustomContext ? (
+                      <span className="rounded-full bg-gold-soft px-1.5 py-0.5 font-data text-[0.65rem] text-gold-foreground">
+                        {activeBadges.length}
+                      </span>
+                    ) : null}
+                    <ChevronRight
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={imageMode}
+                    disabled={disabled}
+                    onClick={() => {
+                      onToggleImageMode()
+                      handleToolsOpenChange(false)
+                    }}
+                    className={cn(
+                      'flex min-h-[42px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 sm:min-h-9',
+                      imageMode
+                        ? 'bg-gold-soft/75 text-gold-foreground hover:bg-gold-soft'
+                        : 'text-foreground hover:bg-muted/70',
+                    )}
+                  >
+                    <ImageIcon
+                      className="size-4 shrink-0 text-gold-strong"
+                      aria-hidden="true"
+                    />
+                    <span className="flex-1">Generate image</span>
+                    {imageMode ? (
+                      <Check
+                        className="size-3.5 shrink-0 text-gold-strong"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setToolsView('menu')}
+                        aria-label="Back to workspace tools"
+                        className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <ArrowLeft className="size-3.5" aria-hidden="true" />
+                      </button>
+                      <div>
+                        <p className="text-sm font-semibold text-foreground">
+                          Workspace context
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Optional parameters sent with your prompt.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToolsOpenChange(false)}
+                      aria-label="Close context menu"
+                      className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+
+                  <div className="mt-3.5 space-y-3">
+                    <div className="space-y-1">
+                      <Label htmlFor="ws-env" className="text-xs">
+                        Environment
+                      </Label>
+                      <select
+                        id="ws-env"
+                        value={context.environment}
+                        onChange={(e) => onEnvironmentChange(e.target.value)}
+                        className={selectClass}
+                      >
+                        <option value="auto">Automatic</option>
+                        {ENVIRONMENTS.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.shortName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ws-spec" className="text-xs">
+                        Specialist
+                      </Label>
+                      <select
+                        id="ws-spec"
+                        value={context.specialist}
+                        onChange={(e) => onSpecialistChange(e.target.value)}
+                        className={selectClass}
+                      >
+                        <option value="auto">Automatic routing</option>
+                        {SPECIALISTS.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {formatLabel(s.name)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ws-proj" className="text-xs">
+                        Project
+                      </Label>
+                      <select
+                        id="ws-proj"
+                        value={context.project}
+                        onChange={(e) => onProjectChange(e.target.value)}
+                        className={selectClass}
+                      >
+                        <option value="none">No project</option>
+                        {SAMPLE_PROJECTS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} (sample)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="ws-level" className="text-xs">
+                        Experience level
+                      </Label>
+                      <select
+                        id="ws-level"
+                        value={context.level}
+                        onChange={(e) =>
+                          onLevelChange(e.target.value as ExperienceLevel)
+                        }
+                        className={selectClass}
+                      >
+                        {EXPERIENCE_LEVELS.map((l) => (
+                          <option key={l} value={l}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
+                    {hasCustomContext ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={onResetContext}
+                        className="h-9 px-2 text-xs text-muted-foreground sm:h-8"
+                      >
+                        <RotateCcw className="size-3.5" /> Reset
+                      </Button>
+                    ) : (
+                      <span />
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleToolsOpenChange(false)}
+                      className="h-9 bg-graphite px-3 text-xs text-graphite-foreground hover:bg-graphite-2 sm:h-8"
+                    >
+                      Done
+                    </Button>
+                  </div>
+                </div>
+              )}
             </PopoverContent>
           </Popover>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-pressed={imageMode}
-            disabled={disabled}
-            onClick={onToggleImageMode}
-            className={cn(
-              'min-h-[40px] px-2 text-xs sm:min-h-8 sm:h-8 sm:px-2.5',
-              imageMode
-                ? 'border border-gold/40 bg-gold-soft/80 text-gold-foreground hover:bg-gold-soft'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <ImageIcon className="size-3.5" />
-            Generate image
-          </Button>
 
           {/* Compact badges for non-default context selections */}
           {hasCustomContext ? (
@@ -1565,7 +1846,10 @@ function WorkspaceComposer({
                   key={badge.id}
                   type="button"
                   title={badge.title}
-                  onClick={() => setContextOpen(true)}
+                  onClick={() => {
+                    setToolsView('context')
+                    setToolsOpen(true)
+                  }}
                   className="inline-flex items-center rounded-full border border-border bg-muted/70 px-2.5 py-0.5 text-[0.7rem] font-medium text-foreground/85 transition-colors hover:bg-muted motion-reduce:transition-none"
                 >
                   {badge.label}

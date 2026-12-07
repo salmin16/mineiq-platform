@@ -638,6 +638,24 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       ).toBeInTheDocument()
     })
 
+    expect(
+      screen.getByPlaceholderText('Ask MINEIQ'),
+    ).toBeInTheDocument()
+
+    // Open collapsible + workspace tools menu to configure Context and Generate image
+    await user.click(
+      screen.getByRole('button', { name: 'Open workspace tools' }),
+    )
+    await user.click(await screen.findByRole('menuitem', { name: /Context/i }))
+    await user.selectOptions(screen.getByLabelText('Project'), 'kilima-ug')
+    await user.selectOptions(
+      screen.getByLabelText('Experience level'),
+      'Advanced',
+    )
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByRole('button', { name: 'Tanzania' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
+
     const fileInput = screen.getByLabelText('Upload files')
     const csvFile = new File(['hole,depth_m\nH1,12.5\nH2,13.0'], 'blast.csv', {
       type: 'text/csv',
@@ -648,7 +666,16 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
       expect(screen.getByText('blast.csv')).toBeInTheDocument()
     })
 
-    await user.click(screen.getByRole('button', { name: /Generate image/i }))
+    await user.click(
+      screen.getByRole('button', { name: 'Open workspace tools' }),
+    )
+    await user.click(
+      await screen.findByRole('menuitemcheckbox', { name: /Generate image/i }),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Disable image generation' }),
+    ).toBeInTheDocument()
+
     await user.type(
       screen.getByLabelText('Your question or operational problem'),
       'Sublevel open stope cross-section',
@@ -670,5 +697,121 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(sent.mode).toBe('image')
     expect(sent.attachments).toHaveLength(1)
     expect(sent.attachments[0].name).toBe('blast.csv')
+  })
+
+  it('allows copying and editing user questions inline with truncation and fresh regeneration', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    saveSessions([
+      {
+        id: 'sess-edit-1',
+        title: 'Initial powder factor question',
+        createdAt: 1_700_000_001_000,
+        updatedAt: 1_700_000_002_000,
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            content: 'Initial powder factor question',
+            timestamp: 1_700_000_001_000,
+          },
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'Old synthesis for turn 1.',
+            timestamp: 1_700_000_001_100,
+          },
+          {
+            id: 'u2',
+            role: 'user',
+            content: 'Outdated follow-up turn 2',
+            timestamp: 1_700_000_002_000,
+          },
+          {
+            id: 'a2',
+            role: 'assistant',
+            content: 'Outdated synthesis for turn 2.',
+            timestamp: 1_700_000_002_100,
+          },
+        ],
+      },
+    ])
+    window.sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, 'sess-edit-1')
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          reply: 'Fresh regenerated synthesis for 115 mm emulsion holes.',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    renderApp('/app/workspace')
+
+    await waitFor(() => {
+      expect(screen.getByText('Old synthesis for turn 1.')).toBeInTheDocument()
+      expect(
+        screen.getByText('Outdated synthesis for turn 2.'),
+      ).toBeInTheDocument()
+    })
+
+    // Copy the first user question
+    const copyButtons = screen.getAllByRole('button', { name: 'Copy question' })
+    await user.click(copyButtons[0])
+    expect(writeText).toHaveBeenCalledWith('Initial powder factor question')
+
+    // Edit the first user question and click Save and regenerate
+    const editButtons = screen.getAllByRole('button', { name: 'Edit question' })
+    await user.click(editButtons[0])
+
+    const editor = screen.getByLabelText('Edit your question')
+    await user.clear(editor)
+    await user.type(editor, 'Updated powder factor for 115 mm emulsion holes')
+    await user.click(
+      screen.getByRole('button', { name: /Save and regenerate/i }),
+    )
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Fresh regenerated synthesis for 115 mm emulsion holes.',
+        ),
+      ).toBeInTheDocument()
+    })
+
+    // Outdated turns after turn 1 were truncated and new question is shown in the thread
+    const thread = screen.getByLabelText('Conversation thread')
+    expect(
+      within(thread).getByText('Updated powder factor for 115 mm emulsion holes'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('Old synthesis for turn 1.'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Outdated synthesis for turn 2.'),
+    ).not.toBeInTheDocument()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(sent.prompt).toBe('Updated powder factor for 115 mm emulsion holes')
+    expect(sent.history).toBeUndefined()
+
+    // Persisted updated session in localStorage contains only the edited turn + fresh reply
+    const stored = JSON.parse(
+      window.localStorage.getItem(SESSIONS_STORAGE_KEY) || '[]',
+    )
+    expect(stored[0].messages).toHaveLength(2)
+    expect(stored[0].messages[0].content).toBe(
+      'Updated powder factor for 115 mm emulsion holes',
+    )
   })
 })
