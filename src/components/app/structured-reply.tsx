@@ -1,9 +1,10 @@
-import type { ComponentPropsWithoutRef } from 'react'
+import { isValidElement, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 
+import { MineiqChartBlock } from '@/components/app/mineiq-chart-card'
 import {
   normalizeLatexText,
   normalizeMathAndBlockFormatting,
@@ -232,6 +233,22 @@ function isSafeLinkHref(href: string | undefined): boolean {
   }
 }
 
+function extractChartSource(children: ReactNode): string | null {
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+    return null
+  }
+  const className = children.props.className ?? ''
+  if (!/\blanguage-mineiq-chart\b/i.test(className)) {
+    return null
+  }
+  const inner = children.props.children
+  if (typeof inner === 'string') return inner
+  if (Array.isArray(inner)) {
+    return inner.filter((part): part is string => typeof part === 'string').join('')
+  }
+  return ''
+}
+
 const REMARK_PLUGINS = [remarkGfm, remarkMath]
 const REHYPE_PLUGINS = [
   [
@@ -321,11 +338,17 @@ const MARKDOWN_COMPONENTS: Components = {
   td: ({ children }) => (
     <td className="px-3.5 py-2.5 align-top">{children}</td>
   ),
-  pre: ({ children }) => (
-    <div className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-graphite p-3.5 text-graphite-foreground sm:p-4 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
-      <pre className="font-data text-xs leading-relaxed">{children}</pre>
-    </div>
-  ),
+  pre: ({ children }) => {
+    const chartSource = extractChartSource(children)
+    if (chartSource !== null) {
+      return <MineiqChartBlock raw={chartSource} />
+    }
+    return (
+      <div className="max-w-full overflow-x-auto rounded-lg border border-border/80 bg-graphite p-3.5 text-graphite-foreground sm:p-4 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-inherit">
+        <pre className="font-data text-xs leading-relaxed">{children}</pre>
+      </div>
+    )
+  },
   code: ({ className, children, ...props }) => {
     const isCodeBlock = Boolean(className && /language-/.test(className))
     if (isCodeBlock) {

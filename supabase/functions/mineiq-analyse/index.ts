@@ -34,6 +34,9 @@ const OVERLOADED_PATTERN =
 const IMAGE_REQUEST_PATTERN =
   /\b(?:generate|create|draw|sketch|illustrate|render|make|paint|produce|tengeneza|chora|unda)\b[^.!?\n]{0,70}\b(?:image|picture|photo|photograph|diagram|schematic|illustration|cross[- ]?section|drawing|visual|poster|infographic|artwork|picha|mchoro)\b/i;
 
+const CHART_REQUEST_PATTERN =
+  /\b(?:chart|graph|plot|curve|histogram|bar\s+chart|line\s+chart|area\s+chart|trend\s+line|grafu|chati)\b/i;
+
 const SWAHILI_DETECT_PATTERN =
   /\b(?:habari|tafadhali|naomba|nieleze|eleza|chora|tengeneza|picha|mchoro|mgodi|madini|uchimbaji|mwamba|dhahabu|mlipuko|hewa|usalama|kwa\s+kiswahili)\b/i;
 
@@ -288,7 +291,14 @@ Non-negotiable rules:
    - Verify every unit conversion, intermediate product/quotient, and final numerical result step by step before writing the answer, checking both arithmetic accuracy and physical order of magnitude in exact SI units.
    - Place every section and parameter heading on its own dedicated line with a blank line before and after it, showing the variable symbol in inline math (for example, "### Linear Charge Concentration ($q_l$)"). Never glue headings directly after prose or closing "$$" delimiters.
    - Present each governing formula, explicit intermediate substitution with SI units, and final calculated value inside its own standalone display math block ("$$" on its own opening and closing lines with blank lines before and after), using clean standard LaTeX (\frac{a}{b}, \times, \pi, \rho, \text{kg/m}^3). Never place two "$$...$$" blocks on the same line or cram raw \mathbf{...\text{...}} formulas inside dense bullet lines.
-7. At the very end of your response, append exactly one machine-readable tag containing a valid JSON array of 3 concise, high-value follow-up questions tailored specifically to this discussion and written in the user's active language (each under 120 characters, no markdown code fences, nothing after the closing tag):
+7. Structured Charts and Visual Trends (STRICTLY NO ASCII ART PLOTS):
+   - NEVER draw ASCII or text-art graphs, charts, or curves built from "/", "\\\\", "|", "_", "*", or dashes.
+   - Whenever a prompt asks for a chart, graph, plot, curve, comparison over time, or quantitative visual trend (such as energy dynamics, blasting versus fragmentation, bench stability profiles, grade-tonnage curves, or cost and tonnage comparisons), include a valid fenced JSON block tagged exactly as \`\`\`mineiq-chart alongside concise engineering commentary:
+\`\`\`mineiq-chart
+{"type":"line","title":"Fragmentation P80 and Powder Factor","xLabel":"Powder factor (kg/m3)","yLabel":"P80 (mm)","unit":"mm","labels":["0.45","0.55","0.65","0.75"],"series":[{"name":"Granite bench","values":[290,235,185,155]}]}
+\`\`\`
+   - Allowed "type" values are strictly "line", "area", or "bar". Every value in "values" must be a plain finite JSON number matching the length of "labels" (2 to 12 points, 1 to 4 series). Use "and" rather than "&" in chart titles and labels.
+8. At the very end of your response, append exactly one machine-readable tag containing a valid JSON array of 3 concise, high-value follow-up questions tailored specifically to this discussion and written in the user's active language (each under 120 characters, no markdown code fences, nothing after the closing tag):
 <mineiq_followups>["Follow-up 1", "Follow-up 2", "Follow-up 3"]</mineiq_followups>
 `.trim();
 }
@@ -509,6 +519,8 @@ function isImageGenerationRequest(
   hasAttachments: boolean,
 ): boolean {
   if (mode === "image") return true;
+  // Data charts, graphs, plots and curves are rendered via mineiq-chart visual cards
+  if (CHART_REQUEST_PATTERN.test(prompt)) return false;
   if (!IMAGE_REQUEST_PATTERN.test(prompt)) return false;
   // If user uploaded an image and asked to inspect/analyse it, let normal multimodal inspection run
   if (

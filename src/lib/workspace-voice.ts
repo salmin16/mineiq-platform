@@ -134,8 +134,23 @@ export function formatSpeechErrorMessage(errorCode: string): string | null {
  * Strips Markdown syntax into clean, natural spoken prose for text-to-speech playback.
  */
 export function markdownToSpokenText(markdown: string): string {
+  const withoutCharts = markdown.replace(
+    /```mineiq-chart\s*([\s\S]*?)```/gi,
+    (_m, rawJson: string) => {
+      try {
+        const parsed = JSON.parse(rawJson.trim()) as { title?: unknown }
+        if (typeof parsed?.title === 'string' && parsed.title.trim()) {
+          return `\nChart: ${parsed.title.trim()}.\n`
+        }
+      } catch {
+        // Ignore invalid JSON when building speech text
+      }
+      return '\nChart visualization.\n'
+    },
+  )
+
   const withoutTags = normalizeLatexText(
-    markdown
+    withoutCharts
       .replace(/<mineiq_followups>[\s\S]*?<\/mineiq_followups>/gi, '')
       .replace(/\r\n/g, '\n'),
     { forSpeech: true },

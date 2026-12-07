@@ -123,7 +123,22 @@ export function sanitizeSharedText(raw: string): string {
  * for share titles, modal preview excerpts and native navigator.share descriptions.
  */
 export function sanitizeSharePlainText(raw: string): string {
-  return normalizeLatexText(sanitizeSharedText(raw))
+  const withoutCharts = sanitizeSharedText(raw).replace(
+    /```mineiq-chart\s*([\s\S]*?)```/gi,
+    (_m, rawJson: string) => {
+      try {
+        const parsed = JSON.parse(rawJson.trim()) as { title?: unknown }
+        if (typeof parsed?.title === 'string' && parsed.title.trim()) {
+          return `Chart: ${parsed.title.trim()}.`
+        }
+      } catch {
+        // Ignore invalid chart JSON in plain-text excerpt
+      }
+      return ''
+    },
+  )
+
+  return normalizeLatexText(withoutCharts)
     .replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
