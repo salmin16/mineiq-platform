@@ -86,10 +86,12 @@ export function AttachmentPreviewCard({
   item,
   variant = 'composer',
   onRemove,
+  onInspect,
 }: {
   item: AttachmentCardItem
   variant?: 'composer' | 'message'
   onRemove?: (id: string) => void
+  onInspect?: (item: AttachmentCardItem) => void
 }) {
   const safeName = sanitizeAttachmentName(item.name)
   const badge = getAttachmentBadge(safeName, item.kind)
@@ -99,12 +101,31 @@ export function AttachmentPreviewCard({
       ? item.thumbnailDataUrl
       : undefined
 
+  const interactiveProps = onInspect
+    ? {
+        role: 'button' as const,
+        tabIndex: 0,
+        'aria-label': `Preview attachment ${safeName}`,
+        onClick: () => onInspect(item),
+        onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onInspect(item)
+          }
+        },
+      }
+    : {}
+
   // Rich rounded thumbnail preview for uploaded images
   if (item.kind === 'image' && imageSrc) {
     return (
       <div
+        {...interactiveProps}
         className={cn(
-          'group/att relative shrink-0 overflow-hidden rounded-2xl border border-border/80 bg-muted/40 shadow-xs',
+          'group/att relative shrink-0 overflow-hidden rounded-2xl border border-border/80 bg-muted/40 shadow-xs transition-colors motion-reduce:transition-none',
+          onInspect
+            ? 'cursor-pointer hover:border-gold/70 focus-visible:outline-2 focus-visible:outline-ring'
+            : '',
           variant === 'composer'
             ? 'size-20 sm:size-24'
             : 'size-24 sm:size-28',
@@ -119,7 +140,10 @@ export function AttachmentPreviewCard({
         {onRemove ? (
           <button
             type="button"
-            onClick={() => onRemove(item.id)}
+            onClick={(e) => {
+              e.stopPropagation()
+              onRemove(item.id)
+            }}
             aria-label={`Remove attachment ${safeName}`}
             title={`Remove ${safeName}`}
             className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full border border-white/20 bg-graphite/85 text-graphite-foreground shadow-sm transition-colors hover:bg-graphite focus-visible:outline-2 focus-visible:outline-ring"
@@ -140,8 +164,12 @@ export function AttachmentPreviewCard({
 
   return (
     <div
+      {...interactiveProps}
       className={cn(
-        'relative flex min-w-0 max-w-full flex-col justify-between gap-1.5 rounded-2xl border border-border/80 bg-card p-2.5 shadow-xs',
+        'relative flex min-w-0 max-w-full flex-col justify-between gap-1.5 rounded-2xl border border-border/80 bg-card p-2.5 shadow-xs transition-colors motion-reduce:transition-none',
+        onInspect
+          ? 'cursor-pointer hover:border-gold/70 focus-visible:outline-2 focus-visible:outline-ring'
+          : '',
         variant === 'composer'
           ? 'w-[min(13.5rem,calc(100vw-3.5rem))] sm:w-52'
           : 'w-[min(14.5rem,100%)] sm:w-56',
@@ -166,7 +194,10 @@ export function AttachmentPreviewCard({
         {onRemove ? (
           <button
             type="button"
-            onClick={() => onRemove(item.id)}
+            onClick={(e) => {
+              e.stopPropagation()
+              onRemove(item.id)
+            }}
             aria-label={`Remove attachment ${safeName}`}
             title={`Remove ${safeName}`}
             className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"

@@ -19,6 +19,11 @@ import {
   SHARED_SESSION_MAP_KEY,
 } from '@/lib/shared-chats'
 import {
+  LIBRARY_STORAGE_KEY,
+  LIBRARY_USE_IN_CHAT_KEY,
+  addLibraryAssets,
+} from '@/lib/workspace-library'
+import {
   ACTIVE_SESSION_STORAGE_KEY,
   DEFAULT_WORKSPACE_CONTEXT,
   NEW_CHAT_COUNT_STORAGE_KEY,
@@ -30,6 +35,7 @@ import {
   loadShareFootprints,
 } from '@/lib/workspace-share'
 import { AppLayout } from '@/routes/app'
+import { Route as LibraryRoute } from '@/routes/app.library'
 import { Route as WorkspaceRoute } from '@/routes/app.workspace'
 import { Route as AuthRoute } from '@/routes/auth'
 import { Route as IndexRoute } from '@/routes/index'
@@ -85,6 +91,11 @@ function renderApp(initialEntry = '/app/workspace') {
     validateSearch: WorkspaceRoute.options.validateSearch,
     component: WorkspaceRoute.options.component,
   })
+  const libraryRoute = createRoute({
+    getParentRoute: () => appRoute,
+    path: '/library',
+    component: LibraryRoute.options.component,
+  })
   const envPaths = [
     '/academy',
     '/engineering',
@@ -112,7 +123,7 @@ function renderApp(initialEntry = '/app/workspace') {
     authRoute,
     privacyRoute,
     shareRoute,
-    appRoute.addChildren([indexRoute, workspaceRoute, ...stubRoutes]),
+    appRoute.addChildren([indexRoute, workspaceRoute, libraryRoute, ...stubRoutes]),
   ])
   const router = createRouter({
     routeTree,
@@ -129,6 +140,8 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
+    window.localStorage.removeItem(LIBRARY_STORAGE_KEY)
+    window.sessionStorage.removeItem(LIBRARY_USE_IN_CHAT_KEY)
     window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
@@ -141,6 +154,8 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
+    window.localStorage.removeItem(LIBRARY_STORAGE_KEY)
+    window.sessionStorage.removeItem(LIBRARY_USE_IN_CHAT_KEY)
     window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
   })
@@ -1244,5 +1259,181 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
 
     vi.unstubAllGlobals()
     delete (window as unknown as Record<string, unknown>).SpeechRecognition
+  })
+
+  it('opens click-to-preview attachment modal from chat thread and supports full Library workflow (filter, search, preview, use in chat, remove)', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    const TINY_PNG =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:https://mineiq.local/preview-image')
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {})
+
+    // Seed Library assets and a saved chat containing both an image and a CSV document
+    addLibraryAssets(
+      [
+        {
+          id: 'att-img-bench',
+          name: 'pit_bench_photo.png',
+          size: 184320,
+          mimeType: 'image/png',
+          kind: 'image',
+          thumbnailDataUrl: TINY_PNG,
+        },
+        {
+          id: 'att-doc-csv',
+          name: 'fragmentation_log.csv',
+          size: 4096,
+          mimeType: 'text/csv',
+          kind: 'spreadsheet',
+          previewExcerpt: 'Hole,Burden,Spacing,PowderFactor',
+          extractedText: 'Hole,Burden,Spacing,PowderFactor\nH01,3.2,3.8,0.65',
+        },
+      ],
+      { sessionId: 'sess-att-1', sessionTitle: 'Bench photo review' },
+    )
+
+    saveSessions([
+      {
+        id: 'sess-att-1',
+        title: 'Bench photo review',
+        createdAt: Date.now() - 20_000,
+        updatedAt: Date.now() - 10_000,
+        context: { ...DEFAULT_WORKSPACE_CONTEXT },
+        messages: [
+          {
+            id: 'msg-u-att',
+            role: 'user',
+            content: 'Inspect this bench photo and fragmentation log.',
+            timestamp: Date.now() - 20_000,
+            attachments: [
+              {
+                id: 'att-img-bench',
+                name: 'pit_bench_photo.png',
+                size: 184320,
+                mimeType: 'image/png',
+                kind: 'image',
+                thumbnailDataUrl: TINY_PNG,
+              },
+              {
+                id: 'att-doc-csv',
+                name: 'fragmentation_log.csv',
+                size: 4096,
+                mimeType: 'text/csv',
+                kind: 'spreadsheet',
+                previewExcerpt: 'Hole,Burden,Spacing,PowderFactor',
+              },
+            ],
+          },
+          {
+            id: 'msg-a-att',
+            role: 'assistant',
+            content: '## Bench Summary\n\nFragmentation looks uniform.',
+            timestamp: Date.now() - 15_000,
+          },
+        ],
+      },
+    ])
+
+    renderApp('/app/workspace')
+
+    // Open the seeded chat from Recents
+    const openChatBtn = await screen.findByRole('button', {
+      name: /^Bench photo review$/i,
+    })
+    await user.click(openChatBtn)
+
+    // Click the image thumbnail inside the chat message to open AttachmentViewerDialog
+    const imgCard = await screen.findByRole('button', {
+      name: 'Preview attachment pit_bench_photo.png',
+    })
+    await user.click(imgCard)
+
+    const viewerDialog = await screen.findByRole('dialog')
+    expect(
+      within(viewerDialog).getByText('pit_bench_photo.png'),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(createObjectUrlSpy).toHaveBeenCalled()
+    })
+
+    // Close the image preview modal and verify object URL revocation
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith(
+      'blob:https://mineiq.local/preview-image',
+    )
+
+    // Click the CSV document card inside the chat message and inspect extracted text
+    const csvCard = screen.getByRole('button', {
+      name: 'Preview attachment fragmentation_log.csv',
+    })
+    await user.click(csvCard)
+
+    const docDialog = await screen.findByRole('dialog')
+    expect(
+      within(docDialog).getByText('fragmentation_log.csv'),
+    ).toBeInTheDocument()
+    expect(
+      within(docDialog).getByText(/H01,3\.2,3\.8,0\.65/),
+    ).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+
+    // Navigate to Library via the left navigation rail
+    const libraryLink = screen.getByRole('link', { name: /^Library/i })
+    await user.click(libraryLink)
+
+    expect(
+      await screen.findByRole('heading', { name: 'Library' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('pit_bench_photo.png')).toBeInTheDocument()
+    expect(screen.getByText('fragmentation_log.csv')).toBeInTheDocument()
+
+    // Filter tabs: Images and Documents and sheets
+    await user.click(screen.getByRole('tab', { name: /Images \(1\)/i }))
+    expect(screen.getByText('pit_bench_photo.png')).toBeInTheDocument()
+    expect(screen.queryByText('fragmentation_log.csv')).not.toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('tab', { name: /Documents and sheets \(1\)/i }),
+    )
+    expect(screen.getByText('fragmentation_log.csv')).toBeInTheDocument()
+    expect(screen.queryByText('pit_bench_photo.png')).not.toBeInTheDocument()
+
+    // Switch back to All and search by file name
+    await user.click(screen.getByRole('tab', { name: /All \(2\)/i }))
+    const searchInput = screen.getByLabelText('Search library files')
+    await user.type(searchInput, 'fragmentation')
+    expect(screen.getByText('fragmentation_log.csv')).toBeInTheDocument()
+    expect(screen.queryByText('pit_bench_photo.png')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear file search' }))
+
+    // Click Remove on pit_bench_photo.png
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Remove pit_bench_photo.png from Library',
+      }),
+    )
+    expect(screen.queryByText('pit_bench_photo.png')).not.toBeInTheDocument()
+    expect(screen.getByText('fragmentation_log.csv')).toBeInTheDocument()
+
+    // Click Use in chat on fragmentation_log.csv -> routes to /app/workspace with file attached in composer
+    await user.click(screen.getByRole('button', { name: /Use in chat/i }))
+    expect(
+      await screen.findByRole('button', {
+        name: 'Remove attachment fragmentation_log.csv',
+      }),
+    ).toBeInTheDocument()
   })
 })

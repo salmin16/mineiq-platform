@@ -34,7 +34,14 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AttachmentPreviewCard } from '@/components/app/attachment-preview-cards'
+import {
+  AttachmentPreviewCard,
+  type AttachmentCardItem,
+} from '@/components/app/attachment-preview-cards'
+import {
+  AttachmentViewerDialog,
+  type InspectableAttachment,
+} from '@/components/app/attachment-viewer-dialog'
 import {
   ShareChatDialog,
   type ActiveShareState,
@@ -63,6 +70,12 @@ import {
 } from '@/lib/shared-chats'
 import { SUPABASE_URL, getSupabaseFunctionHeaders } from '@/lib/supabase'
 import { buildWorkspaceGreeting } from '@/lib/workspace-greetings'
+import {
+  addLibraryAssets,
+  consumeQueuedLibraryAsset,
+  findLibraryAssetById,
+  libraryAssetToPendingAttachment,
+} from '@/lib/workspace-library'
 import { isMobileSharePreferred } from '@/lib/workspace-share'
 import {
   buildAdaptiveUserMemory,
@@ -184,6 +197,8 @@ export function WorkspacePage() {
   )
   const [activeTurnShare, setActiveTurnShare] =
     useState<ActiveShareState | null>(null)
+  const [inspectingAttachment, setInspectingAttachment] =
+    useState<InspectableAttachment | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
@@ -240,6 +255,19 @@ export function WorkspacePage() {
     }
   }, [])
 
+  // Load any asset queued via "Use in chat" from /app/library
+  useEffect(() => {
+    const queued = consumeQueuedLibraryAsset()
+    if (!queued) return
+    const pending = libraryAssetToPendingAttachment(queued)
+    void Promise.resolve().then(() => {
+      setAttachments((prev) => {
+        if (prev.some((item) => item.id === pending.id)) return prev
+        return [...prev, pending].slice(0, MAX_ATTACHMENTS)
+      })
+    })
+  }, [])
+
   // Stop speech playback cleanly when switching chats or starting a new chat
   useEffect(() => {
     stopSpeaking()
@@ -294,6 +322,7 @@ export function WorkspacePage() {
       }
 
       if (parsed.length > 0) {
+        addLibraryAssets(parsed)
         setAttachments((prev) => {
           const combined = [...prev, ...parsed]
           const kept = combined.slice(0, MAX_ATTACHMENTS)
@@ -437,6 +466,13 @@ export function WorkspacePage() {
             messages: [userMessage],
           }
         }
+      }
+
+      if (turnAttachments.length > 0) {
+        addLibraryAssets(turnAttachments, {
+          sessionId: targetSession.id,
+          sessionTitle: targetSession.title,
+        })
       }
 
       // Persist immediately and show the user turn in the thread
@@ -882,6 +918,33 @@ export function WorkspacePage() {
     [],
   )
 
+  const handleInspectAttachment = useCallback(
+    (item: AttachmentCardItem) => {
+      const fromLibrary = findLibraryAssetById(item.id)
+      const fromPending = attachmentsRef.current.find((a) => a.id === item.id)
+      setInspectingAttachment({
+        id: item.id,
+        name: item.name,
+        size: item.size,
+        kind: item.kind,
+        mimeType: fromPending?.mimeType ?? fromLibrary?.mimeType,
+        uploadedAt: fromLibrary?.uploadedAt,
+        previewUrl: fromPending?.previewUrl ?? item.previewUrl,
+        thumbnailDataUrl:
+          item.thumbnailDataUrl ??
+          fromPending?.thumbnailDataUrl ??
+          fromLibrary?.thumbnailDataUrl,
+        previewExcerpt:
+          item.previewExcerpt ??
+          fromPending?.previewExcerpt ??
+          fromLibrary?.previewExcerpt,
+        extractedText: fromPending?.extractedText ?? fromLibrary?.extractedText,
+        sessionTitle: fromLibrary?.sessionTitle ?? activeSession?.title,
+      })
+    },
+    [activeSession?.title],
+  )
+
   const activeSpeakingMessageId = useMemo(() => {
     if (!speakingMessageId) return null
     return messages.some((m) => m.id === speakingMessageId)
@@ -929,6 +992,7 @@ export function WorkspacePage() {
             isParsingFiles={isParsingFiles}
             onAddFiles={(files) => void handleAddFiles(files)}
             onRemoveAttachment={handleRemoveAttachment}
+            onInspectAttachment={handleInspectAttachment}
             imageMode={imageMode}
             onToggleImageMode={() => setImageMode((v) => !v)}
             voiceLanguageCode={voiceLanguageCode}
@@ -962,6 +1026,7 @@ export function WorkspacePage() {
                     key={message.id}
                     message={message}
                     disabled={isAnalysing}
+                    onInspectAttachment={handleInspectAttachment}
                     onSaveEdit={(nextText) =>
                       handleEditUserMessage(index, nextText)
                     }
@@ -1071,6 +1136,7 @@ export function WorkspacePage() {
               isParsingFiles={isParsingFiles}
               onAddFiles={(files) => void handleAddFiles(files)}
               onRemoveAttachment={handleRemoveAttachment}
+              onInspectAttachment={handleInspectAttachment}
               imageMode={imageMode}
               onToggleImageMode={() => setImageMode((v) => !v)}
               voiceLanguageCode={voiceLanguageCode}
@@ -1096,6 +1162,12 @@ export function WorkspacePage() {
         onClose={() => setActiveTurnShare(null)}
         onShareStateChange={setActiveTurnShare}
       />
+
+      {/* Click-to-preview modal for uploaded images and documents */}
+      <AttachmentViewerDialog
+        attachment={inspectingAttachment}
+        onClose={() => setInspectingAttachment(null)}
+      />
     </div>
   )
 }
@@ -1103,10 +1175,12 @@ export function WorkspacePage() {
 function UserMessageTurn({
   message,
   disabled,
+  onInspectAttachment,
   onSaveEdit,
 }: {
   message: ChatMessage
   disabled?: boolean
+  onInspectAttachment: (item: AttachmentCardItem) => void
   onSaveEdit: (nextContent: string) => void
 }) {
   const [isEditing, setIsEditing] = useState(false)
@@ -1229,7 +1303,11 @@ function UserMessageTurn({
           >
             {message.attachments.map((file) => (
               <li key={file.id} className="max-w-full">
-                <AttachmentPreviewCard item={file} variant="message" />
+                <AttachmentPreviewCard
+                  item={file}
+                  variant="message"
+                  onInspect={onInspectAttachment}
+                />
               </li>
             ))}
           </ul>
@@ -1816,6 +1894,7 @@ function WorkspaceComposer({
   isParsingFiles,
   onAddFiles,
   onRemoveAttachment,
+  onInspectAttachment,
   imageMode,
   onToggleImageMode,
   voiceLanguageCode,
@@ -1836,6 +1915,7 @@ function WorkspaceComposer({
   isParsingFiles: boolean
   onAddFiles: (files: FileList | File[]) => void
   onRemoveAttachment: (id: string) => void
+  onInspectAttachment: (item: AttachmentCardItem) => void
   imageMode: boolean
   onToggleImageMode: () => void
   voiceLanguageCode: SupportedLanguageCode
@@ -2388,6 +2468,7 @@ function WorkspaceComposer({
               item={file}
               variant="composer"
               onRemove={onRemoveAttachment}
+              onInspect={onInspectAttachment}
             />
           ))}
           {isParsingFiles ? (

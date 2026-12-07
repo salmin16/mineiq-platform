@@ -19,6 +19,7 @@ import { Route as AppConsultancyRouteImport } from './routes/app.consultancy'
 import { Route as AppDataRouteImport } from './routes/app.data'
 import { Route as AppEngineeringRouteImport } from './routes/app.engineering'
 import { Route as AppIndustryRouteImport } from './routes/app.industry'
+import { Route as AppLibraryRouteImport } from './routes/app.library'
 import { Route as AppResearchRouteImport } from './routes/app.research'
 import { Route as AppRoadmapRouteImport } from './routes/app.roadmap'
 import { Route as AppWorkspaceRouteImport } from './routes/app.workspace'
@@ -74,6 +75,11 @@ const AppIndustryRoute = AppIndustryRouteImport.update({
   path: '/industry',
   getParentRoute: () => AppRoute,
 } as any)
+const AppLibraryRoute = AppLibraryRouteImport.update({
+  id: '/library',
+  path: '/library',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppResearchRoute = AppResearchRouteImport.update({
   id: '/research',
   path: '/research',
@@ -105,6 +111,7 @@ export interface FileRoutesByFullPath {
   '/app/data': typeof AppDataRoute
   '/app/engineering': typeof AppEngineeringRoute
   '/app/industry': typeof AppIndustryRoute
+  '/app/library': typeof AppLibraryRoute
   '/app/research': typeof AppResearchRoute
   '/app/roadmap': typeof AppRoadmapRoute
   '/app/workspace': typeof AppWorkspaceRoute
@@ -120,6 +127,7 @@ export interface FileRoutesByTo {
   '/app/data': typeof AppDataRoute
   '/app/engineering': typeof AppEngineeringRoute
   '/app/industry': typeof AppIndustryRoute
+  '/app/library': typeof AppLibraryRoute
   '/app/research': typeof AppResearchRoute
   '/app/roadmap': typeof AppRoadmapRoute
   '/app/workspace': typeof AppWorkspaceRoute
@@ -137,6 +145,7 @@ export interface FileRoutesById {
   '/app/data': typeof AppDataRoute
   '/app/engineering': typeof AppEngineeringRoute
   '/app/industry': typeof AppIndustryRoute
+  '/app/library': typeof AppLibraryRoute
   '/app/research': typeof AppResearchRoute
   '/app/roadmap': typeof AppRoadmapRoute
   '/app/workspace': typeof AppWorkspaceRoute
@@ -155,6 +164,7 @@ export interface FileRouteTypes {
     | '/app/data'
     | '/app/engineering'
     | '/app/industry'
+    | '/app/library'
     | '/app/research'
     | '/app/roadmap'
     | '/app/workspace'
@@ -170,6 +180,7 @@ export interface FileRouteTypes {
     | '/app/data'
     | '/app/engineering'
     | '/app/industry'
+    | '/app/library'
     | '/app/research'
     | '/app/roadmap'
     | '/app/workspace'
@@ -186,6 +197,7 @@ export interface FileRouteTypes {
     | '/app/data'
     | '/app/engineering'
     | '/app/industry'
+    | '/app/library'
     | '/app/research'
     | '/app/roadmap'
     | '/app/workspace'
@@ -273,6 +285,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndustryRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/library': {
+      id: '/app/library'
+      path: '/library'
+      fullPath: '/app/library'
+      preLoaderRoute: typeof AppLibraryRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/research': {
       id: '/app/research'
       path: '/research'
@@ -310,6 +329,7 @@ interface AppRouteChildren {
   AppDataRoute: typeof AppDataRoute
   AppEngineeringRoute: typeof AppEngineeringRoute
   AppIndustryRoute: typeof AppIndustryRoute
+  AppLibraryRoute: typeof AppLibraryRoute
   AppResearchRoute: typeof AppResearchRoute
   AppRoadmapRoute: typeof AppRoadmapRoute
   AppWorkspaceRoute: typeof AppWorkspaceRoute
@@ -322,6 +342,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDataRoute: AppDataRoute,
   AppEngineeringRoute: AppEngineeringRoute,
   AppIndustryRoute: AppIndustryRoute,
+  AppLibraryRoute: AppLibraryRoute,
   AppResearchRoute: AppResearchRoute,
   AppRoadmapRoute: AppRoadmapRoute,
   AppWorkspaceRoute: AppWorkspaceRoute,

@@ -2,6 +2,7 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import {
   Check,
   ChevronDown,
+  FolderOpen,
   LogOut,
   MessageSquare,
   MoreHorizontal,
@@ -43,6 +44,7 @@ import {
   sharePublicLinkViaNativeBrowser,
   syncSharedChatToSupabase,
 } from '@/lib/shared-chats'
+import { useWorkspaceLibrary } from '@/lib/workspace-library'
 import {
   deleteWorkspaceSession,
   renameWorkspaceSession,
@@ -79,6 +81,7 @@ export function SidebarNav({
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { sessions, activeSessionId } = useWorkspaceSessions()
+  const libraryAssets = useWorkspaceLibrary()
   const { user } = useAuth()
 
   // Collapsed by default so the sidebar stays calm and balanced
@@ -348,8 +351,8 @@ export function SidebarNav({
         </div>
       ) : null}
 
-      {/* Section 1: Sober, crisp New chat action */}
-      <div className="shrink-0 px-3 pb-3">
+      {/* Section 1: Sober, crisp New chat and Library controls */}
+      <div className="shrink-0 space-y-1.5 px-3 pb-3">
         <button
           type="button"
           onClick={handleNewChat}
@@ -358,6 +361,27 @@ export function SidebarNav({
           <SquarePen className="size-4 shrink-0 text-gold" aria-hidden="true" />
           <span>New chat</span>
         </button>
+
+        <Link
+          to="/app/library"
+          onClick={onNavigate}
+          className="group flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring motion-reduce:transition-none lg:min-h-[38px]"
+          activeProps={{
+            className:
+              'bg-sidebar-accent text-sidebar-accent-foreground [&_svg]:text-gold',
+          }}
+        >
+          <FolderOpen
+            className="size-4 shrink-0 text-sidebar-foreground/60 transition-colors group-hover:text-gold"
+            aria-hidden="true"
+          />
+          <span className="flex-1 truncate">Library</span>
+          {libraryAssets.length > 0 ? (
+            <span className="font-data text-[0.65rem] text-sidebar-foreground/50 tabular">
+              {libraryAssets.length}
+            </span>
+          ) : null}
+        </Link>
       </div>
 
       {/* Section 2: Collapsible Environments Accordion */}

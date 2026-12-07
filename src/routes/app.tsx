@@ -131,9 +131,11 @@ export function AppLayout() {
     ENVIRONMENTS.find((e) => pathname.startsWith(e.to))?.name ??
     (isWorkspace
       ? 'Intelligence Workspace'
-      : pathname.startsWith('/app/roadmap')
-        ? 'Product roadmap'
-        : 'Intelligence Workspace')
+      : pathname.startsWith('/app/library')
+        ? 'Library'
+        : pathname.startsWith('/app/roadmap')
+          ? 'Product roadmap'
+          : 'Intelligence Workspace')
 
   return (
     <TooltipProvider delayDuration={80} skipDelayDuration={120}>
