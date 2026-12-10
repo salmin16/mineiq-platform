@@ -1,4 +1,5 @@
 import { normalizeLatexText } from '@/lib/latex-text'
+import { replaceChartsWithPlainTextSummary } from '@/lib/mineiq-chart'
 import type { SupportedLanguageCode } from '@/lib/workspace-memory'
 
 export interface BrowserSpeechRecognitionAlternative {
@@ -134,36 +135,9 @@ export function formatSpeechErrorMessage(errorCode: string): string | null {
  * Strips Markdown syntax into clean, natural spoken prose for text-to-speech playback.
  */
 export function markdownToSpokenText(markdown: string): string {
-  const withoutCharts = markdown.replace(
-    /```(?:mineiq-chart|json)?\s*\n?(\{[\s\S]*?\})\s*```/gi,
-    (full, rawJson: string) => {
-      try {
-        const parsed = JSON.parse(rawJson.trim()) as {
-          type?: unknown
-          title?: unknown
-          series?: unknown
-          data?: unknown
-        }
-        const isChart =
-          (parsed.type === 'line' ||
-            parsed.type === 'area' ||
-            parsed.type === 'bar') &&
-          (Array.isArray(parsed.series) || Array.isArray(parsed.data))
-        if (isChart) {
-          if (typeof parsed.title === 'string' && parsed.title.trim()) {
-            return `\nChart: ${parsed.title.trim()}.\n`
-          }
-          return '\nChart visualization.\n'
-        }
-      } catch {
-        // Not valid JSON; check if explicitly tagged mineiq-chart
-        if (/^```mineiq-chart/i.test(full)) {
-          return '\nChart visualization.\n'
-        }
-      }
-      return full
-    },
-  )
+  const withoutCharts = replaceChartsWithPlainTextSummary(markdown, {
+    errorFallback: 'Chart visualization.',
+  })
 
   const withoutTags = normalizeLatexText(
     withoutCharts

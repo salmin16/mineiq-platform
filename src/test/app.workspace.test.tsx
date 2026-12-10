@@ -1688,4 +1688,63 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(alert.textContent).not.toMatch(/load failed|gemini|google|api|billing|quota/i)
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
+
+  it('renders single-backtick and fenced chart JSON as full visual chart cards outside <p> and <pre><code> in both /app/workspace and /share/:token', async () => {
+    const user = userEvent.setup()
+    saveAuthSession(TEST_SESSION)
+
+    const inlineChartReply = [
+      '### Tanzanian Gold Market Overview',
+      '',
+      '`{"type":"line","title":"Tanzanian Gold Market Price","unit":"USD/oz","labels":["Q1","Q2","Q3","Q4"],"series":[{"name":"Spot Gold","values":[2060,2335,2515,2675]}]}`',
+      '',
+      'Prices trended upward across the year.',
+    ].join('\n')
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ reply: inlineChartReply }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    const { unmount: unmountWorkspace } = renderApp('/app/workspace')
+
+    const input = await screen.findByPlaceholderText('Ask MINEIQ')
+    await user.type(input, 'Plot Tanzanian gold market price trend')
+    await user.click(screen.getByRole('button', { name: /Analyse prompt/i }))
+
+    const workspaceFigure = await screen.findByRole('figure', {
+      name: 'Chart: Tanzanian Gold Market Price',
+    })
+    expect(workspaceFigure).toBeInTheDocument()
+    expect(workspaceFigure.closest('p')).toBeNull()
+    expect(workspaceFigure.closest('pre')).toBeNull()
+    expect(workspaceFigure.closest('code')).toBeNull()
+    expect(screen.queryByText(/"type":"line"/)).not.toBeInTheDocument()
+
+    // Share the turn via More options -> Share question and answer and verify the /share/:token route also renders the chart card outside <p> or <pre><code>
+    await user.click(screen.getByRole('button', { name: 'More options' }))
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: /Share question and answer/i,
+      }),
+    )
+    const urlInput = (await screen.findByLabelText(
+      'Shareable public link URL',
+    )) as HTMLInputElement
+    const tokenMatch = /\/share\/([A-Za-z0-9_-]+)$/.exec(urlInput.value)
+    expect(tokenMatch).not.toBeNull()
+    unmountWorkspace()
+
+    renderApp(`/share/${tokenMatch![1]}`)
+    const sharedFigure = await screen.findByRole('figure', {
+      name: 'Chart: Tanzanian Gold Market Price',
+    })
+    expect(sharedFigure).toBeInTheDocument()
+    expect(sharedFigure.closest('p')).toBeNull()
+    expect(sharedFigure.closest('pre')).toBeNull()
+    expect(sharedFigure.closest('code')).toBeNull()
+    expect(screen.queryByText(/"type":"line"/)).not.toBeInTheDocument()
+  })
 })

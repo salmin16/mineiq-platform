@@ -7,6 +7,7 @@ import remarkMath from 'remark-math'
 import {
   MineiqChartBlock,
   MineiqChartCard,
+  extractChartSegments,
   parseMineiqChartSpec,
 } from '@/components/app/mineiq-chart-card'
 import {
@@ -434,23 +435,50 @@ const MARKDOWN_COMPONENTS: Components = {
 }
 
 /**
- * Renders structured Markdown responses with GFM tables and KaTeX inline/display
- * math ($...$ and $$...$$) safely (throwOnError: false, trust: false, no raw HTML).
+ * Renders structured Markdown responses with segment-level chart extraction
+ * (before react-markdown), GFM tables and KaTeX inline/display math safely
+ * (throwOnError: false, trust: false, no raw HTML).
+ *
+ * Every matched chart segment renders directly as a block-level `<MineiqChartCard />`
+ * outside `<p>` or `<pre><code>` across both `/app/workspace` and `/share/:token`.
  */
 export function StructuredReply({ text }: { text: string }) {
-  const prepared = normalizeMathAndBlockFormatting(
-    ensureChartFencesOnOwnLines(normalizeBreaks(text)),
-  )
+  const segments = extractChartSegments(text)
 
   return (
     <div className="mineiq-prose min-w-0 space-y-4 break-words">
-      <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
-        components={MARKDOWN_COMPONENTS}
-      >
-        {prepared}
-      </ReactMarkdown>
+      {segments.map((segment, index) => {
+        if (segment.kind === 'chart') {
+          return (
+            <MineiqChartCard
+              key={`chart-${index}-${segment.spec.title}`}
+              spec={segment.spec}
+            />
+          )
+        }
+        if (segment.kind === 'chart-error') {
+          return (
+            <MineiqChartBlock
+              key={`chart-error-${index}`}
+              raw={segment.raw}
+            />
+          )
+        }
+
+        const prepared = normalizeMathAndBlockFormatting(
+          ensureChartFencesOnOwnLines(normalizeBreaks(segment.content)),
+        )
+        return (
+          <ReactMarkdown
+            key={`md-${index}`}
+            remarkPlugins={REMARK_PLUGINS}
+            rehypePlugins={REHYPE_PLUGINS}
+            components={MARKDOWN_COMPONENTS}
+          >
+            {prepared}
+          </ReactMarkdown>
+        )
+      })}
     </div>
   )
 }

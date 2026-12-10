@@ -339,17 +339,342 @@ Non-negotiable rules:
    - Present each governing formula, explicit intermediate substitution with SI units, and final calculated value inside its own standalone display math block ("$$" on its own opening and closing lines with blank lines before and after), using clean standard LaTeX (\frac{a}{b}, \times, \pi, \rho, \text{kg/m}^3). Never place two "$$...$$" blocks on the same line or cram raw \mathbf{...\text{...}} formulas inside dense bullet lines.
 7. Structured Charts and Visual Trends (STRICTLY NO ASCII ART PLOTS):
    - NEVER draw ASCII or text-art graphs, charts, or curves built from "/", "\\\\", "|", "_", "*", or dashes.
-   - Whenever a prompt asks for a chart, graph, plot, curve, comparison over time, or quantitative visual trend (such as energy dynamics, blasting versus fragmentation, bench stability profiles, grade-tonnage curves, or cost and tonnage comparisons), output a fenced chart block that starts on its own new line (preceded by a blank line) with \`\`\`mineiq-chart, contains a single valid JSON object on the following line(s), and closes with \`\`\` on its own line (followed by a blank line). Never label a chart block as \`\`\`json.
-   - Use this exact JSON schema:
+   - NEVER output chart JSON in single backticks (\`{"type":"line",...}\`), inline code spans, raw unfenced JSON, or \`\`\`json blocks.
+   - Whenever a prompt asks for a chart, graph, plot, curve, comparison over time, or quantitative visual trend (such as gold price trends, energy dynamics, blasting versus fragmentation, bench stability profiles, grade-tonnage curves, or cost and tonnage comparisons), output a multi-line fenced block starting with \`\`\`mineiq-chart on its own line (preceded by a blank line) and closing with \`\`\` on its own line (followed by a blank line).
+   - Use this exact multi-line JSON schema:
 
 \`\`\`mineiq-chart
-{"type":"line","title":"Fragmentation P80 and Powder Factor","xLabel":"Powder factor (kg/m3)","yLabel":"P80 (mm)","unit":"mm","labels":["0.45","0.55","0.65","0.75"],"series":[{"name":"Granite bench","values":[290,235,185,155]}]}
+{
+  "type": "line",
+  "title": "Fragmentation P80 and Powder Factor",
+  "unit": "mm",
+  "labels": ["0.45", "0.55", "0.65", "0.75"],
+  "series": [
+    { "name": "Granite bench", "values": [290, 235, 185, 155] }
+  ]
+}
 \`\`\`
 
-   - Allowed "type" values are strictly "line", "area", or "bar". Every value in "values" must be a plain finite JSON number matching the length of "labels" (2 to 12 points, 1 to 4 series). Use "and" rather than "&" in chart titles and labels.
+   - Allowed "type" values are strictly "line", "area", or "bar". You may optionally include "xLabel" and "yLabel" for axis clarity. Every value in "values" must be a plain finite JSON number matching the length of "labels" (2 to 12 points, 1 to 4 series). Always use "and" rather than "&" in chart titles, series names, and formal labels.
 8. At the very end of your response, append exactly one machine-readable tag containing a valid JSON array of 3 concise, high-value follow-up questions tailored specifically to this discussion and written in the user's active language (each under 120 characters, no markdown code fences, nothing after the closing tag):
 <mineiq_followups>["Follow-up 1", "Follow-up 2", "Follow-up 3"]</mineiq_followups>
 `.trim();
+}
+
+const ALLOWED_CHART_TYPES = new Set(["line", "area", "bar"]);
+const CHART_PREFERRED_LABEL_KEYS = [
+  "label",
+  "quarter",
+  "month",
+  "x",
+  "name",
+  "year",
+  "period",
+  "date",
+  "time",
+  "category",
+  "step",
+  "stage",
+] as const;
+
+function sanitizeChartLabel(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "")
+    .replace(/\s*&\s*/g, " and ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function tryNormalizeChartPayload(rawJson: string): string | null {
+  const trimmed = rawJson.trim();
+  if (!trimmed || trimmed.length > 16_000 || !trimmed.startsWith("{")) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const chartType =
+    typeof obj.type === "string" ? obj.type.trim().toLowerCase() : "";
+  if (!ALLOWED_CHART_TYPES.has(chartType)) return null;
+
+  const title = sanitizeChartLabel(obj.title, 110) || "Engineering trend";
+  const unit = sanitizeChartLabel(obj.unit ?? obj.yUnit, 20) || undefined;
+  const xLabel =
+    sanitizeChartLabel(
+      obj.xLabel ??
+        obj.xAxisLabel ??
+        (typeof obj.xAxis === "string" ? obj.xAxis : undefined),
+      48,
+    ) || undefined;
+  const yLabel =
+    sanitizeChartLabel(
+      obj.yLabel ??
+        obj.yAxisLabel ??
+        (typeof obj.yAxis === "string" ? obj.yAxis : undefined),
+      48,
+    ) || undefined;
+
+  let labels: string[] = [];
+  const series: Array<{ name: string; values: number[]; unit?: string }> = [];
+
+  const rawLabels = Array.isArray(obj.labels)
+    ? obj.labels
+    : Array.isArray(obj.categories)
+      ? obj.categories
+      : Array.isArray(obj.xAxis)
+        ? obj.xAxis
+        : null;
+
+  if (rawLabels && Array.isArray(obj.series)) {
+    labels = rawLabels.slice(0, 24).map((item, idx) =>
+      sanitizeChartLabel(
+        typeof item === "number" && Number.isFinite(item) ? String(item) : item,
+        28,
+      ) || `Point ${idx + 1}`,
+    );
+    for (const rawS of obj.series.slice(0, 5)) {
+      if (!rawS || typeof rawS !== "object" || Array.isArray(rawS)) continue;
+      const rec = rawS as Record<string, unknown>;
+      const rawVals = rec.values ?? rec.data;
+      if (
+        !Array.isArray(rawVals) ||
+        rawVals.length === 0 ||
+        !rawVals.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) {
+        continue;
+      }
+      const name =
+        sanitizeChartLabel(rec.name ?? rec.label, 48) ||
+        `Series ${series.length + 1}`;
+      const seriesUnit = sanitizeChartLabel(rec.unit, 20) || undefined;
+      series.push({
+        name,
+        values: (rawVals as number[]).slice(0, labels.length),
+        ...(seriesUnit ? { unit: seriesUnit } : {}),
+      });
+    }
+  } else if (Array.isArray(obj.data) && obj.data.length > 0) {
+    const rows = obj.data.slice(0, 24);
+    if (
+      !rows.every((r) => Boolean(r && typeof r === "object" && !Array.isArray(r)))
+    ) {
+      return null;
+    }
+    const recs = rows as Array<Record<string, unknown>>;
+    const keys: string[] = [];
+    const seen = new Set<string>();
+    for (const rec of recs) {
+      for (const k of Object.keys(rec)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") {
+          continue;
+        }
+        if (!seen.has(k)) {
+          seen.add(k);
+          keys.push(k);
+        }
+      }
+    }
+    const numericKeys = keys.filter((k) =>
+      recs.every((r) => typeof r[k] === "number" && Number.isFinite(r[k])),
+    );
+    const lowerMap = new Map<string, string>();
+    for (const k of keys) {
+      if (!lowerMap.has(k.toLowerCase())) lowerMap.set(k.toLowerCase(), k);
+    }
+    let labelKey: string | null = null;
+    for (const pref of CHART_PREFERRED_LABEL_KEYS) {
+      const actual = lowerMap.get(pref);
+      if (
+        actual &&
+        recs.every(
+          (r) =>
+            (typeof r[actual] === "string" && (r[actual] as string).trim()) ||
+            (typeof r[actual] === "number" && Number.isFinite(r[actual])),
+        ) &&
+        numericKeys.some((nk) => nk !== actual)
+      ) {
+        labelKey = actual;
+        break;
+      }
+    }
+    if (!labelKey) {
+      labelKey =
+        keys.find((k) =>
+          recs.every((r) => typeof r[k] === "string" && (r[k] as string).trim()),
+        ) ?? null;
+    }
+    const seriesKeys = numericKeys.filter((k) => k !== labelKey).slice(0, 5);
+    if (seriesKeys.length === 0) return null;
+    labels = recs.map((r, idx) =>
+      labelKey
+        ? sanitizeChartLabel(
+            typeof r[labelKey] === "number"
+              ? String(r[labelKey])
+              : r[labelKey],
+            28,
+          ) || `Point ${idx + 1}`
+        : `Point ${idx + 1}`,
+    );
+    for (const key of seriesKeys) {
+      series.push({
+        name: sanitizeChartLabel(key, 48) || `Series ${series.length + 1}`,
+        values: recs.map((r) => r[key] as number),
+      });
+    }
+  } else {
+    return null;
+  }
+
+  const minPoints = chartType === "bar" ? 1 : 2;
+  if (labels.length < minPoints || series.length === 0) return null;
+  const pointCount = Math.min(
+    labels.length,
+    ...series.map((s) => s.values.length),
+  );
+  if (pointCount < minPoints) return null;
+
+  const normalized: Record<string, unknown> = {
+    type: chartType,
+    title,
+    ...(unit ? { unit } : {}),
+    ...(xLabel ? { xLabel } : {}),
+    ...(yLabel ? { yLabel } : {}),
+    labels: labels.slice(0, pointCount),
+    series: series.map((s) => ({
+      name: s.name,
+      values: s.values.slice(0, pointCount),
+      ...(s.unit ? { unit: s.unit } : {}),
+    })),
+  };
+
+  return `\n\n\`\`\`mineiq-chart\n${JSON.stringify(normalized, null, 2)}\n\`\`\`\n\n`;
+}
+
+const CHART_FENCE_LANGS = new Set(["", "mineiq-chart", "json", "jsonc", "chart"]);
+
+function normalizeMineiqChartBlocks(input: string): string {
+  const text = input.replace(/\r\n/g, "\n");
+  let out = "";
+  let i = 0;
+
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let run = 0;
+      while (i + run < text.length && text[i + run] === "`") run++;
+
+      // Fenced code block (3+ backticks)
+      if (run >= 3) {
+        const closeToken = "`".repeat(run);
+        const lineEnd = text.indexOf("\n", i + run);
+        const infoEnd = lineEnd === -1 ? text.length : lineEnd;
+        const restOfOpenLine = text.slice(i + run, infoEnd);
+        const sameLineClose = restOfOpenLine.lastIndexOf(closeToken);
+
+        if (sameLineClose !== -1) {
+          const between = restOfOpenLine.slice(0, sameLineClose);
+          const afterClose = i + run + sameLineClose + run;
+          const langMatch = /^\s*([a-zA-Z0-9_-]*)\s*([\s\S]*)$/.exec(between);
+          const lang = (langMatch?.[1] ?? "").toLowerCase();
+          const body = lang ? (langMatch?.[2] ?? "") : between;
+          if (CHART_FENCE_LANGS.has(lang)) {
+            const normalized = tryNormalizeChartPayload(body);
+            if (normalized) {
+              out += normalized;
+              i = afterClose;
+              continue;
+            }
+          }
+          out += text.slice(i, afterClose);
+          i = afterClose;
+          continue;
+        }
+
+        const infoMatch = /^\s*([a-zA-Z0-9_-]*)(.*)$/.exec(restOfOpenLine);
+        const lang = (infoMatch?.[1] ?? "").toLowerCase();
+        const inlineTail = (infoMatch?.[2] ?? "").trim();
+        const bodyStart = lineEnd === -1 ? text.length : lineEnd + 1;
+        const closeIdx = text.indexOf(closeToken, bodyStart);
+
+        if (closeIdx !== -1) {
+          let afterClose = closeIdx + run;
+          while (afterClose < text.length && text[afterClose] === "`") {
+            afterClose++;
+          }
+          if (CHART_FENCE_LANGS.has(lang)) {
+            const inner = inlineTail
+              ? `${inlineTail}\n${text.slice(bodyStart, closeIdx)}`
+              : text.slice(bodyStart, closeIdx);
+            const normalized = tryNormalizeChartPayload(inner);
+            if (normalized) {
+              out += normalized;
+              i = afterClose;
+              continue;
+            }
+          }
+          out += text.slice(i, afterClose);
+          i = afterClose;
+          continue;
+        }
+
+        out += text.slice(i, i + run);
+        i += run;
+        continue;
+      }
+
+      // Inline backtick span (1 or 2 backticks)
+      if (run === 1 || run === 2) {
+        let search = i + run;
+        let closeIdx = -1;
+        while (search < text.length) {
+          if (text[search] === "`") {
+            let cRun = 0;
+            while (search + cRun < text.length && text[search + cRun] === "`") {
+              cRun++;
+            }
+            if (cRun === run) {
+              closeIdx = search;
+              break;
+            }
+            search += cRun;
+            continue;
+          }
+          search++;
+        }
+
+        if (closeIdx !== -1) {
+          const inner = text
+            .slice(i + run, closeIdx)
+            .trim()
+            .replace(/^(?:mineiq-chart|jsonc?|chart)\s+(?=\{)/i, "");
+          const normalized = tryNormalizeChartPayload(inner);
+          if (normalized) {
+            out += normalized;
+            i = closeIdx + run;
+            continue;
+          }
+          out += text.slice(i, closeIdx + run);
+          i = closeIdx + run;
+          continue;
+        }
+      }
+    }
+
+    out += text[i];
+    i += 1;
+  }
+
+  return out.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function extractFollowUpsAndCleanText(rawText: string): {
@@ -1083,7 +1408,11 @@ serve(async (req) => {
     }
 
     const combinedText = textSegments.join("\n\n").trim();
-    const { cleanedText, followUps } = extractFollowUpsAndCleanText(combinedText);
+    const { cleanedText: rawCleanedText, followUps } =
+      extractFollowUpsAndCleanText(combinedText);
+    const cleanedText = rawCleanedText
+      ? normalizeMineiqChartBlocks(rawCleanedText)
+      : "";
 
     if (!cleanedText && isImageRequest) {
       return jsonResponse(

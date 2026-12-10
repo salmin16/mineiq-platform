@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { parseMineiqChartSpec } from '@/components/app/mineiq-chart-card'
+import {
+  extractChartSegments,
+  parseMineiqChartSpec,
+} from '@/components/app/mineiq-chart-card'
 import { StructuredReply } from '@/components/app/structured-reply'
 import { sanitizeSharePlainText } from '@/lib/workspace-share'
 import { markdownToSpokenText } from '@/lib/workspace-voice'
@@ -178,5 +181,140 @@ describe('mineiq-chart schema validation, security and responsive rendering', ()
     const preBlocks = container.querySelectorAll('pre')
     expect(preBlocks).toHaveLength(1)
     expect(preBlocks[0].textContent).toContain('"site":"Kilima"')
+  })
+
+  it('extracts single-backtick inline JSON and standalone bare JSON charts BEFORE react-markdown so they never render as dark code pills or inside <p>/<pre><code>', () => {
+    const goldChartJson = JSON.stringify({
+      type: 'line',
+      title: 'Tanzanian Gold Market Price',
+      unit: '$/oz',
+      labels: ['Q1', 'Q2', 'Q3', 'Q4'],
+      series: [{ name: 'Spot Gold', values: [2060, 2335, 2515, 2675] }],
+    })
+    const bareAreaJson = JSON.stringify({
+      type: 'area',
+      title: 'Lake Victoria Gold Output',
+      unit: 'koz',
+      data: [
+        { quarter: 'Q1', Geita: 118, NorthMara: 76 },
+        { quarter: 'Q2', Geita: 124, NorthMara: 82 },
+        { quarter: 'Q3', Geita: 131, NorthMara: 85 },
+      ],
+    })
+    const singleLineFence = `\`\`\`mineiq-chart ${JSON.stringify({
+      type: 'bar',
+      title: 'Monthly Processing Tonnage',
+      unit: 'kt',
+      data: [
+        { month: 'Jan', PlantA: 410 },
+        { month: 'Feb', PlantA: 435 },
+      ],
+    })}\`\`\``
+
+    const markdown = [
+      '### Tanzanian Gold Overview',
+      '',
+      `\`${goldChartJson}\``,
+      '',
+      bareAreaJson,
+      '',
+      singleLineFence,
+      '',
+      '```python',
+      'example = {"type": "line", "title": "Not a chart", "labels": ["A", "B"], "series": [{"name": "X", "values": [1, 2]}]}',
+      '```',
+    ].join('\n')
+
+    const segments = extractChartSegments(markdown)
+    expect(segments.filter((s) => s.kind === 'chart')).toHaveLength(3)
+
+    const { container } = render(<StructuredReply text={markdown} />)
+
+    const goldFigure = screen.getByRole('figure', {
+      name: 'Chart: Tanzanian Gold Market Price',
+    })
+    const outputFigure = screen.getByRole('figure', {
+      name: 'Chart: Lake Victoria Gold Output',
+    })
+    const tonnageFigure = screen.getByRole('figure', {
+      name: 'Chart: Monthly Processing Tonnage',
+    })
+
+    for (const fig of [goldFigure, outputFigure, tonnageFigure]) {
+      expect(fig).toBeInTheDocument()
+      expect(fig.closest('p')).toBeNull()
+      expect(fig.closest('pre')).toBeNull()
+      expect(fig.closest('code')).toBeNull()
+    }
+
+    // Currency unit "$/oz" was not mangled by KaTeX math parsing and displays on header/Y-axis
+    expect(screen.getByText('Unit: $/oz')).toBeInTheDocument()
+
+    // Only the Python fenced block renders inside <pre>
+    const preBlocks = container.querySelectorAll('pre')
+    expect(preBlocks).toHaveLength(1)
+    expect(preBlocks[0].textContent).toContain('example =')
+
+    // Plain-text share and voice utilities summarize inline/bare charts without leaking JSON
+    const sharePlain = sanitizeSharePlainText(markdown)
+    expect(sharePlain).toContain('Chart: Tanzanian Gold Market Price.')
+    expect(sharePlain).toContain('Chart: Lake Victoria Gold Output.')
+    expect(sharePlain).not.toContain('"Spot Gold"')
+
+    const spoken = markdownToSpokenText(markdown)
+    expect(spoken).toContain('Chart: Tanzanian Gold Market Price.')
+    expect(spoken).not.toContain('"Spot Gold"')
+  })
+
+  it('auto-detects semantic and string label keys (quarter, month, year, custom string) in tabular data while enforcing strict finite numbers and prototype safety', () => {
+    const yearTabular = parseMineiqChartSpec(
+      JSON.stringify({
+        type: 'line',
+        title: 'Annual Gold Production',
+        unit: 't',
+        data: [
+          { year: 2022, Tanzania: 48.2, Regional: 112.4 },
+          { year: 2023, Tanzania: 51.6, Regional: 119.8 },
+          { year: 2024, Tanzania: 55.1, Regional: 126.3 },
+        ],
+      }),
+    )
+    expect(yearTabular).not.toBeNull()
+    expect(yearTabular?.labels).toEqual(['2022', '2023', '2024'])
+    expect(yearTabular?.series.map((s) => s.name)).toEqual([
+      'Tanzania',
+      'Regional',
+    ])
+
+    const customKeyTabular = parseMineiqChartSpec(
+      JSON.stringify({
+        type: 'bar',
+        title: 'Mine Output by Belt',
+        data: [
+          { greenstoneBelt: 'Sukumaland', oz: 310 },
+          { greenstoneBelt: 'Musoma', oz: 195 },
+        ],
+      }),
+    )
+    expect(customKeyTabular).not.toBeNull()
+    expect(customKeyTabular?.labels).toEqual(['Sukumaland', 'Musoma'])
+    expect(customKeyTabular?.series[0]).toEqual({
+      name: 'oz',
+      values: [310, 195],
+      unit: undefined,
+    })
+
+    // Reject rows where numeric column contains non-finite / string values
+    const badRowTabular = parseMineiqChartSpec(
+      JSON.stringify({
+        type: 'line',
+        title: 'Corrupt Series',
+        data: [
+          { quarter: 'Q1', gold: 2100 },
+          { quarter: 'Q2', gold: '2200' },
+        ],
+      }),
+    )
+    expect(badRowTabular).toBeNull()
   })
 })

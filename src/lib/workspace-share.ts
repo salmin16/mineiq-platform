@@ -1,4 +1,5 @@
 import { normalizeLatexText } from '@/lib/latex-text'
+import { replaceChartsWithPlainTextSummary } from '@/lib/mineiq-chart'
 import type { ConversationSession } from '@/lib/workspace-sessions'
 
 export const SHARE_FOOTPRINT_STORAGE_KEY = 'mineiq.security.shareFootprint.v1'
@@ -123,34 +124,8 @@ export function sanitizeSharedText(raw: string): string {
  * for share titles, modal preview excerpts and native navigator.share descriptions.
  */
 export function sanitizeSharePlainText(raw: string): string {
-  const withoutCharts = sanitizeSharedText(raw).replace(
-    /```(?:mineiq-chart|json)?\s*\n?(\{[\s\S]*?\})\s*```/gi,
-    (full, rawJson: string) => {
-      try {
-        const parsed = JSON.parse(rawJson.trim()) as {
-          type?: unknown
-          title?: unknown
-          series?: unknown
-          data?: unknown
-        }
-        const isChart =
-          (parsed.type === 'line' ||
-            parsed.type === 'area' ||
-            parsed.type === 'bar') &&
-          (Array.isArray(parsed.series) || Array.isArray(parsed.data))
-        if (isChart) {
-          if (typeof parsed.title === 'string' && parsed.title.trim()) {
-            return `Chart: ${parsed.title.trim()}.`
-          }
-          return ''
-        }
-      } catch {
-        if (/^```mineiq-chart/i.test(full)) {
-          return ''
-        }
-      }
-      return full
-    },
+  const withoutCharts = replaceChartsWithPlainTextSummary(
+    sanitizeSharedText(raw),
   )
 
   return normalizeLatexText(withoutCharts)

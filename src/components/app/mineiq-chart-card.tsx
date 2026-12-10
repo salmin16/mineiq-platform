@@ -1,33 +1,26 @@
 import { BarChart3 } from 'lucide-react'
 import { useId, useState } from 'react'
 
+import {
+  extractChartSegments,
+  parseMineiqChartSpec,
+  type MineiqChartSeries,
+  type MineiqChartSpec,
+  type MineiqChartType,
+  type MineiqMessageSegment,
+} from '@/lib/mineiq-chart'
 import { cn } from '@/lib/utils'
 
-export type MineiqChartType = 'line' | 'area' | 'bar'
-
-export interface MineiqChartSeries {
-  name: string
-  values: number[]
-  unit?: string
+export {
+  extractChartSegments,
+  parseMineiqChartSpec,
+  type MineiqChartSeries,
+  type MineiqChartSpec,
+  type MineiqChartType,
+  type MineiqMessageSegment,
 }
 
-export interface MineiqChartSpec {
-  type: MineiqChartType
-  title: string
-  subtitle?: string
-  xLabel?: string
-  yLabel?: string
-  unit?: string
-  labels: string[]
-  series: MineiqChartSeries[]
-}
-
-const ALLOWED_CHART_TYPES = new Set<MineiqChartType>(['line', 'area', 'bar'])
-const MAX_RAW_JSON_CHARS = 16_000
-const MAX_SERIES = 5
-const MAX_POINTS = 24
-
-// Sober executive palette matching MINEIQ graphite & mineral gold aesthetic
+// Sober executive palette matching MINEIQ graphite and mineral gold aesthetic
 const SERIES_COLORS = [
   '#b88924', // mineral gold
   '#2c6e6f', // deep slate teal
@@ -35,184 +28,6 @@ const SERIES_COLORS = [
   '#3f5f8f', // cobalt slate
   '#4f7942', // malachite moss
 ] as const
-
-function stripControlChars(input: string): string {
-  let out = ''
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i)
-    out += code < 32 || code === 127 ? ' ' : input[i]
-  }
-  return out
-}
-
-function sanitizePlainString(raw: unknown, maxLen: number): string {
-  if (typeof raw !== 'string') return ''
-  return stripControlChars(raw.replace(/<\/?[a-zA-Z][^>]*>/g, ''))
-    .replace(/\s*&\s*/g, ' and ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen)
-}
-
-function isFiniteNumberArray(raw: unknown): raw is number[] {
-  return (
-    Array.isArray(raw) &&
-    raw.length > 0 &&
-    raw.every((v) => typeof v === 'number' && Number.isFinite(v))
-  )
-}
-
-/**
- * Strictly parses and validates a `mineiq-chart` JSON payload.
- * Returns null if the JSON is malformed, uses an unapproved chart type,
- * contains non-finite values, or lacks valid series data.
- */
-export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
-  const trimmed = rawJson.trim()
-  if (!trimmed || trimmed.length > MAX_RAW_JSON_CHARS) return null
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return null
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return null
-  }
-
-  const obj = parsed as Record<string, unknown>
-  const rawType =
-    typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : ''
-  if (!ALLOWED_CHART_TYPES.has(rawType as MineiqChartType)) {
-    return null
-  }
-  const chartType = rawType as MineiqChartType
-
-  const title = sanitizePlainString(obj.title, 110) || 'Engineering trend'
-  const subtitle = sanitizePlainString(obj.subtitle, 140) || undefined
-  const xLabel =
-    sanitizePlainString(obj.xLabel ?? obj.xAxisLabel ?? obj.xAxis, 48) ||
-    undefined
-  const yLabel =
-    sanitizePlainString(obj.yLabel ?? obj.yAxisLabel ?? obj.yAxis, 48) ||
-    undefined
-  const unit = sanitizePlainString(obj.unit, 20) || undefined
-
-  let labels: string[]
-  const series: MineiqChartSeries[] = []
-
-  // Canonical format: { labels: [...], series: [{ name, values | data, unit? }] }
-  if (Array.isArray(obj.labels) && Array.isArray(obj.series)) {
-    labels = obj.labels
-      .slice(0, MAX_POINTS)
-      .map((item, idx) =>
-        sanitizePlainString(
-          typeof item === 'number' && Number.isFinite(item)
-            ? String(item)
-            : item,
-          28,
-        ) || `Point ${idx + 1}`,
-      )
-
-    for (const rawSeries of obj.series.slice(0, MAX_SERIES)) {
-      if (!rawSeries || typeof rawSeries !== 'object') continue
-      const item = rawSeries as Record<string, unknown>
-      const rawVals = item.values ?? item.data
-      if (!isFiniteNumberArray(rawVals)) continue
-      const name =
-        sanitizePlainString(item.name ?? item.label, 48) ||
-        `Series ${series.length + 1}`
-      const seriesUnit = sanitizePlainString(item.unit, 20) || undefined
-      series.push({
-        name,
-        values: rawVals.slice(0, labels.length),
-        unit: seriesUnit,
-      })
-    }
-  } else if (Array.isArray(obj.data) && obj.data.length > 0) {
-    // Secondary structured tabular format: { data: [{ label: "...", SeriesA: 12, SeriesB: 15 }] }
-    const rows = obj.data.slice(0, MAX_POINTS)
-    const labelKeys = new Set(['label', 'x', 'name', 'category', 'step', 'time'])
-    const seriesKeys = new Set<string>()
-    for (const row of rows) {
-      if (!row || typeof row !== 'object' || Array.isArray(row)) return null
-      const rec = row as Record<string, unknown>
-      for (const [k, v] of Object.entries(rec)) {
-        if (labelKeys.has(k)) continue
-        if (typeof v === 'number' && Number.isFinite(v)) {
-          seriesKeys.add(k)
-        }
-      }
-    }
-
-    const keys = [...seriesKeys].slice(0, MAX_SERIES)
-    if (keys.length === 0) return null
-
-    labels = rows.map((row, idx) => {
-      const rec = row as Record<string, unknown>
-      const rawLbl =
-        rec.label ?? rec.x ?? rec.name ?? rec.category ?? rec.step ?? rec.time
-      return (
-        sanitizePlainString(
-          typeof rawLbl === 'number' && Number.isFinite(rawLbl)
-            ? String(rawLbl)
-            : rawLbl,
-          28,
-        ) || `Point ${idx + 1}`
-      )
-    })
-
-    for (const key of keys) {
-      const values: number[] = []
-      let allValid = true
-      for (const row of rows) {
-        const val = (row as Record<string, unknown>)[key]
-        if (typeof val !== 'number' || !Number.isFinite(val)) {
-          allValid = false
-          break
-        }
-        values.push(val)
-      }
-      if (allValid) {
-        series.push({
-          name: sanitizePlainString(key, 48) || `Series ${series.length + 1}`,
-          values,
-        })
-      }
-    }
-  } else {
-    return null
-  }
-
-  const minPoints = chartType === 'bar' ? 1 : 2
-  if (labels.length < minPoints || series.length === 0) {
-    return null
-  }
-
-  // Align every series cleanly to the shortest valid length
-  const pointCount = Math.min(
-    labels.length,
-    ...series.map((s) => s.values.length),
-  )
-  if (pointCount < minPoints) return null
-
-  return {
-    type: chartType,
-    title,
-    subtitle,
-    xLabel,
-    yLabel,
-    unit,
-    labels: labels.slice(0, pointCount),
-    series: series.map((s) => ({
-      name: s.name,
-      values: s.values.slice(0, pointCount),
-      unit: s.unit,
-    })),
-  }
-}
 
 function formatMetricNumber(value: number): string {
   const abs = Math.abs(value)
@@ -254,6 +69,24 @@ function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
   return d
 }
 
+function niceNumber(range: number, round: boolean): number {
+  const exponent = Math.floor(Math.log10(range))
+  const fraction = range / Math.pow(10, exponent)
+  let niceFraction: number
+  if (round) {
+    if (fraction < 1.5) niceFraction = 1
+    else if (fraction < 3) niceFraction = 2
+    else if (fraction < 7) niceFraction = 5
+    else niceFraction = 10
+  } else {
+    if (fraction <= 1) niceFraction = 1
+    else if (fraction <= 2) niceFraction = 2
+    else if (fraction <= 5) niceFraction = 5
+    else niceFraction = 10
+  }
+  return niceFraction * Math.pow(10, exponent)
+}
+
 function computeNiceAxisBounds(
   values: number[],
   startAtZero: boolean,
@@ -268,18 +101,40 @@ function computeNiceAxisBounds(
     const pad = Math.abs(minVal) > 0 ? Math.abs(minVal) * 0.2 : 1
     minVal = startAtZero && minVal >= 0 ? 0 : minVal - pad
     maxVal = maxVal + pad
-  } else {
-    const span = maxVal - minVal
-    maxVal += span * 0.1
-    if (!startAtZero || minVal < 0) {
-      minVal -= span * 0.08
-    }
   }
 
-  const tickCount = 4
-  const step = (maxVal - minVal) / tickCount
-  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => minVal + step * i)
-  return { min: minVal, max: maxVal, ticks }
+  const targetTickCount = 4
+  const rawRange = niceNumber(maxVal - minVal, false)
+  const step = niceNumber(rawRange / targetTickCount, true)
+  const niceMin =
+    startAtZero && minVal >= 0 ? 0 : Math.floor(minVal / step) * step
+  const niceMax = Math.ceil(maxVal / step) * step
+
+  const ticks: number[] = []
+  const maxSteps = 8
+  for (let i = 0; i <= maxSteps; i++) {
+    const tick = Number((niceMin + step * i).toPrecision(10))
+    ticks.push(tick)
+    if (tick >= niceMax - step * 1e-6) break
+  }
+
+  const finalMin = ticks[0] ?? niceMin
+  const finalMax = ticks[ticks.length - 1] ?? niceMax
+  return { min: finalMin, max: finalMax, ticks }
+}
+
+function resolveYAxisLabel(spec: MineiqChartSpec): string | undefined {
+  const fallbackUnit = spec.unit ?? spec.series.find((s) => s.unit)?.unit
+  if (spec.yLabel) {
+    if (
+      fallbackUnit &&
+      !spec.yLabel.toLowerCase().includes(fallbackUnit.toLowerCase())
+    ) {
+      return `${spec.yLabel} (${fallbackUnit})`
+    }
+    return spec.yLabel
+  }
+  return fallbackUnit
 }
 
 export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
@@ -291,13 +146,14 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
   const startAtZero = spec.type === 'bar' || spec.type === 'area'
   const { min, max, ticks } = computeNiceAxisBounds(allValues, startAtZero)
   const valueSpan = max - min || 1
+  const effectiveYLabel = resolveYAxisLabel(spec)
 
-  const svgWidth = 640
-  const svgHeight = 276
+  const svgWidth = 580
+  const svgHeight = 274
   const padTop = 18
-  const padRight = 22
-  const padBottom = spec.xLabel ? 52 : 34
-  const padLeft = spec.yLabel ? 68 : 54
+  const padRight = 24
+  const padBottom = spec.xLabel ? 54 : 36
+  const padLeft = effectiveYLabel ? 72 : 56
   const plotWidth = svgWidth - padLeft - padRight
   const plotHeight = svgHeight - padTop - padBottom
 
@@ -320,7 +176,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
         ? padLeft + xStep * idx
         : padLeft + plotWidth / 2
 
-  // Thin X-axis tick labels gracefully so labels never collide on mobile or desktop
+  // Thin X-axis tick labels gracefully so labels never collide on 360px-430px mobile or desktop
   const maxVisibleTicks = 6
   const labelStride = Math.max(1, Math.ceil(pointCount / maxVisibleTicks))
 
@@ -332,22 +188,29 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
   return (
     <figure
       aria-label={`Chart: ${spec.title}`}
-      className="my-1 min-w-0 max-w-full overflow-hidden rounded-2xl border border-border/80 bg-background/85 p-3.5 shadow-xs sm:p-5"
+      className="my-1 min-w-0 max-w-full overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-3.5 shadow-xs sm:p-5"
     >
-      {/* Header: title, subtitle and series legend with colored dot indicators */}
+      {/* Executive Header: title, subtitle and series legend with colored dot indicators and summary values */}
       <div className="space-y-2.5">
-        <div className="min-w-0">
-          <figcaption className="text-sm font-semibold leading-snug text-foreground sm:text-[0.95rem]">
-            {spec.title}
-          </figcaption>
-          {spec.subtitle ? (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {spec.subtitle}
-            </p>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div className="min-w-0">
+            <figcaption className="text-sm font-semibold leading-snug text-foreground sm:text-[0.96rem]">
+              {spec.title}
+            </figcaption>
+            {spec.subtitle ? (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {spec.subtitle}
+              </p>
+            ) : null}
+          </div>
+          {spec.unit ? (
+            <span className="shrink-0 font-data text-[0.7rem] font-medium text-muted-foreground">
+              Unit: {spec.unit}
+            </span>
           ) : null}
         </div>
 
-        {/* Series callouts / legend with live inspected values */}
+        {/* Series callouts / legend with live inspected or latest summary values */}
         <div
           className="flex flex-wrap items-center gap-2"
           aria-label="Chart legend"
@@ -386,7 +249,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
       <div
         role="status"
         aria-live="polite"
-        className="mt-2.5 flex min-h-[28px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1 text-[0.72rem] text-muted-foreground"
+        className="mt-2.5 flex min-h-[30px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1 text-[0.72rem] text-muted-foreground"
       >
         {inspectedIdx !== null ? (
           <>
@@ -422,7 +285,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
               const color = SERIES_COLORS[sIdx % SERIES_COLORS.length]
               return (
                 <linearGradient
-                  key={s.name}
+                  key={`${s.name}-${sIdx}`}
                   id={`mineiq-area-${uid}-${sIdx}`}
                   x1="0"
                   y1="0"
@@ -436,7 +299,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
             })}
           </defs>
 
-          {/* Horizontal gridlines and Y-axis ticks */}
+          {/* Subtle horizontal gridlines and Y-axis ticks */}
           {ticks.map((tickVal, idx) => {
             const y = toY(tickVal)
             return (
@@ -452,9 +315,9 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                 />
                 <text
                   x={padLeft - 8}
-                  y={y + 3.5}
+                  y={y + 4}
                   textAnchor="end"
-                  className="fill-muted-foreground font-data text-[10px]"
+                  className="fill-muted-foreground font-data text-[11px]"
                 >
                   {formatMetricNumber(tickVal)}
                 </text>
@@ -462,16 +325,16 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
             )
           })}
 
-          {/* Y-axis unit / title */}
-          {spec.yLabel ? (
+          {/* Y-axis label with units */}
+          {effectiveYLabel ? (
             <text
-              x={14}
+              x={15}
               y={padTop + plotHeight / 2}
               textAnchor="middle"
-              transform={`rotate(-90 14 ${padTop + plotHeight / 2})`}
-              className="fill-muted-foreground text-[10.5px] font-medium"
+              transform={`rotate(-90 15 ${padTop + plotHeight / 2})`}
+              className="fill-muted-foreground text-[11px] font-medium"
             >
-              {spec.yLabel}
+              {effectiveYLabel}
             </text>
           ) : null}
 
@@ -566,7 +429,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                       d={linePath}
                       fill="none"
                       stroke={color}
-                      strokeWidth={2.25}
+                      strokeWidth={2.4}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
@@ -577,7 +440,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                           key={pIdx}
                           cx={pt.x}
                           cy={pt.y}
-                          r={isActive ? 5 : 3.2}
+                          r={isActive ? 5.2 : 3.4}
                           fill={color}
                           stroke="var(--background)"
                           strokeWidth={isActive ? 2 : 1.5}
@@ -588,22 +451,37 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                 )
               })}
 
-          {/* X-axis tick labels */}
+          {/* X-axis tick labels with collision-safe thinning and edge-safe anchors */}
           {spec.labels.map((label, idx) => {
+            const isFirst = idx === 0
+            const isLast = idx === pointCount - 1
+            const tooCloseToLast =
+              !isLast &&
+              pointCount > maxVisibleTicks &&
+              pointCount - 1 - idx < Math.max(1, Math.ceil(labelStride / 2))
             const showTick =
-              idx === 0 || idx === pointCount - 1 || idx % labelStride === 0
+              isFirst || isLast || (idx % labelStride === 0 && !tooCloseToLast)
             if (!showTick) return null
             const cx = getBucketCenterX(idx)
             const truncated =
               label.length > 14 ? `${label.slice(0, 13)}…` : label
+            const textAnchor =
+              spec.type !== 'bar' && pointCount > 1
+                ? isFirst
+                  ? 'start'
+                  : isLast
+                    ? 'end'
+                    : 'middle'
+                : 'middle'
+
             return (
               <text
                 key={`${label}-${idx}`}
                 x={cx}
-                y={padTop + plotHeight + 17}
-                textAnchor="middle"
+                y={padTop + plotHeight + 19}
+                textAnchor={textAnchor}
                 className={cn(
-                  'font-data text-[10px]',
+                  'font-data text-[11px]',
                   inspectedIdx === idx
                     ? 'fill-foreground font-semibold'
                     : 'fill-muted-foreground',
@@ -620,7 +498,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
               x={padLeft + plotWidth / 2}
               y={svgHeight - 8}
               textAnchor="middle"
-              className="fill-muted-foreground text-[10.5px] font-medium"
+              className="fill-muted-foreground text-[11px] font-medium"
             >
               {spec.xLabel}
             </text>
@@ -650,10 +528,10 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                 key={`hit-${idx}`}
                 x={hitX}
                 y={padTop}
-                width={Math.max(12, hitWidth)}
+                width={Math.max(14, hitWidth)}
                 height={plotHeight}
                 fill="transparent"
-                className="cursor-pointer focus:outline-none"
+                className="cursor-pointer touch-manipulation focus:outline-none"
                 role="button"
                 tabIndex={0}
                 aria-label={`${label}: ${summary}`}
@@ -685,7 +563,10 @@ export function MineiqChartBlock({ raw }: { raw: string }) {
         role="note"
         className="flex items-center gap-2.5 rounded-xl border border-border/75 bg-muted/35 px-3.5 py-3 text-xs text-muted-foreground"
       >
-        <BarChart3 className="size-4 shrink-0 text-gold-strong" aria-hidden="true" />
+        <BarChart3
+          className="size-4 shrink-0 text-gold-strong"
+          aria-hidden="true"
+        />
         <span>
           This chart could not be displayed cleanly. Ask MINEIQ to regenerate
           the chart or show a summary table.
