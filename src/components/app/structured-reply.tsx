@@ -10,6 +10,7 @@ import {
   extractChartSegments,
   parseMineiqChartSpec,
 } from '@/components/app/mineiq-chart-card'
+import { extractFallbackChartFromMarkdown } from '@/lib/mineiq-chart'
 import {
   normalizeLatexText,
   normalizeMathAndBlockFormatting,
@@ -442,11 +443,27 @@ const MARKDOWN_COMPONENTS: Components = {
  * Every matched chart segment renders directly as a block-level `<MineiqChartCard />`
  * outside `<p>` or `<pre><code>` across both `/app/workspace` and `/share/:token`.
  */
-export function StructuredReply({ text }: { text: string }) {
+export function StructuredReply({
+  text,
+  prompt,
+}: {
+  text: string
+  prompt?: string | null
+}) {
   const segments = extractChartSegments(text)
+  const hasExplicitChart = segments.some((s) => s.kind === 'chart')
+  const fallbackSpec = hasExplicitChart
+    ? null
+    : extractFallbackChartFromMarkdown(text, prompt)
 
   return (
     <div className="mineiq-prose min-w-0 space-y-4 break-words">
+      {fallbackSpec ? (
+        <MineiqChartCard
+          key={`fallback-chart-${fallbackSpec.title}`}
+          spec={fallbackSpec}
+        />
+      ) : null}
       {segments.map((segment, index) => {
         if (segment.kind === 'chart') {
           return (

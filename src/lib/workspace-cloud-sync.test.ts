@@ -548,7 +548,7 @@ describe('Cross-device Supabase cloud sync for Recents and Library', () => {
       ),
     ).toBe(true)
 
-    // visibilitychange -> visible triggers fresh Supabase refetch
+    // visibilitychange -> visible and window focus trigger fresh Supabase refetches
     const getsBefore = calls.filter((c) => c.method === 'GET').length
     Object.defineProperty(document, 'visibilityState', {
       value: 'visible',
@@ -561,5 +561,184 @@ describe('Cross-device Supabase cloud sync for Recents and Library', () => {
 
     release()
     expect(ws.readyState).toBe(MockWebSocket.CLOSED)
+  })
+
+  it('performs true two-way reconciliation between v2 local items and Supabase, resolving conflicts by latest updated_at and converging Library counts', async () => {
+    saveAuthSession(AUTH_SESSION)
+
+    // Seed user-scoped v2 items on PC:
+    // 1. A local-only session created offline / before sync
+    // 2. A shared session whose local copy has a NEWER updatedAt than remote
+    // 3. A shared session whose remote copy has a NEWER updatedAt than local
+    // 4. A local-only Library upload
+    upsertWorkspaceSession(
+      {
+        id: 'sess-pc-only',
+        title: 'PC local pit design',
+        createdAt: 1_700_000_010_000,
+        updatedAt: 1_700_000_010_000,
+        context: { ...DEFAULT_WORKSPACE_CONTEXT, environment: 'engineering' },
+        messages: [
+          {
+            id: 'pc-m1',
+            role: 'user',
+            content: 'Pit slope factor of safety',
+            timestamp: 1_700_000_010_000,
+          },
+        ],
+      },
+      { skipCloudSync: true },
+    )
+    upsertWorkspaceSession(
+      {
+        id: 'sess-conflict-local-newer',
+        title: 'Updated locally on PC',
+        createdAt: 1_700_000_001_000,
+        updatedAt: Date.parse('2026-12-10T10:30:00.000Z'),
+        context: { ...DEFAULT_WORKSPACE_CONTEXT, environment: 'academy' },
+        messages: [],
+      },
+      { skipCloudSync: true },
+    )
+    upsertWorkspaceSession(
+      {
+        id: 'sess-conflict-remote-newer',
+        title: 'Stale local title',
+        createdAt: 1_700_000_001_000,
+        updatedAt: Date.parse('2026-12-10T08:00:00.000Z'),
+        context: DEFAULT_WORKSPACE_CONTEXT,
+        messages: [],
+      },
+      { skipCloudSync: true },
+    )
+    addLibraryAssets(
+      [
+        {
+          id: 'lib-pc-only',
+          name: 'pc_drill_plan.pdf',
+          size: 2048,
+          mimeType: 'application/pdf',
+          kind: 'pdf',
+          previewExcerpt: 'Bench 4 drill holes',
+        },
+      ],
+      { skipCloudSync: true },
+    )
+
+    const uploadedSessionIds: string[] = []
+    const uploadedLibraryIds: string[] = []
+    let remoteDeletedSessionIds = new Set<string>()
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method || 'GET').toUpperCase()
+
+      if (method === 'GET' && url.includes('/rest/v1/mineiq_workspace_sessions')) {
+        const rows = [
+          {
+            id: 'sess-mobile-only',
+            user_id: USER_ID,
+            title: 'Created on mobile',
+            environment: 'general',
+            pinned: false,
+            messages: [],
+            created_at: '2026-12-10T09:00:00.000Z',
+            updated_at: '2026-12-10T09:00:00.000Z',
+          },
+          {
+            id: 'sess-conflict-local-newer',
+            user_id: USER_ID,
+            title: 'Older cloud title',
+            environment: 'academy',
+            pinned: false,
+            messages: [],
+            created_at: '2026-12-10T07:00:00.000Z',
+            updated_at: '2026-12-10T09:00:00.000Z',
+          },
+          {
+            id: 'sess-conflict-remote-newer',
+            user_id: USER_ID,
+            title: 'Newer cloud title from mobile',
+            environment: 'research',
+            pinned: true,
+            messages: [],
+            created_at: '2026-12-10T07:00:00.000Z',
+            updated_at: '2026-12-10T10:45:00.000Z',
+          },
+        ].filter((r) => !remoteDeletedSessionIds.has(r.id))
+        return new Response(JSON.stringify(rows), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+
+      if (method === 'GET' && url.includes('/rest/v1/mineiq_workspace_library')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'lib-mobile-only',
+              user_id: USER_ID,
+              name: 'mobile_assay.csv',
+              file_type: 'spreadsheet',
+              mime_type: 'text/csv',
+              size_bytes: 512,
+              preview_text: 'Au g/t',
+              thumbnail_url: null,
+              session_id: null,
+              created_at: '2026-12-10T09:15:00.000Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+
+      if (method === 'POST' && url.includes('/rest/v1/mineiq_workspace_sessions')) {
+        const rows = JSON.parse(String(init?.body || '[]')) as Array<{ id: string }>
+        uploadedSessionIds.push(...rows.map((r) => r.id))
+        return new Response(null, { status: 201 })
+      }
+
+      if (method === 'POST' && url.includes('/rest/v1/mineiq_workspace_library')) {
+        const rows = JSON.parse(String(init?.body || '[]')) as Array<{ id: string }>
+        uploadedLibraryIds.push(...rows.map((r) => r.id))
+        return new Response(null, { status: 201 })
+      }
+
+      return new Response(null, { status: 200 })
+    })
+
+    await syncWorkspaceFromCloud(USER_ID)
+
+    // Local-only PC session and newer-local conflict session were pushed up to Supabase
+    expect(uploadedSessionIds).toContain('sess-pc-only')
+    expect(uploadedSessionIds).toContain('sess-conflict-local-newer')
+    expect(uploadedSessionIds).not.toContain('sess-conflict-remote-newer')
+
+    // Local-only PC library item was pushed up to Supabase
+    expect(uploadedLibraryIds).toEqual(['lib-pc-only'])
+
+    // Merged local cache now has all 4 sessions with conflict winners by latest updated_at
+    const mergedSessions = loadSessions(USER_ID)
+    expect(mergedSessions).toHaveLength(4)
+    expect(
+      mergedSessions.find((s) => s.id === 'sess-conflict-local-newer')?.title,
+    ).toBe('Updated locally on PC')
+    expect(
+      mergedSessions.find((s) => s.id === 'sess-conflict-remote-newer')?.title,
+    ).toBe('Newer cloud title from mobile')
+    expect(mergedSessions.some((s) => s.id === 'sess-mobile-only')).toBe(true)
+
+    // Merged Library has both PC and mobile items (converged count = 2)
+    expect(loadLibraryAssets(USER_ID).map((a) => a.id).sort()).toEqual([
+      'lib-mobile-only',
+      'lib-pc-only',
+    ])
+
+    // Subsequent sync after mobile deletes `sess-mobile-only` removes it cleanly without resurrecting it
+    remoteDeletedSessionIds = new Set(['sess-mobile-only'])
+    await syncWorkspaceFromCloud(USER_ID)
+    expect(
+      loadSessions(USER_ID).some((s) => s.id === 'sess-mobile-only'),
+    ).toBe(false)
   })
 })

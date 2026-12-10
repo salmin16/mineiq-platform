@@ -39,8 +39,156 @@ const MAX_SYNC_MESSAGES_PER_SESSION = 80
 const MAX_PREVIEW_TEXT_CHARS = 8_000
 const MAX_THUMBNAIL_URL_CHARS = 180_000
 const REALTIME_HEARTBEAT_MS = 25_000
-const VISIBILITY_SYNC_MIN_GAP_MS = 2_000
+const VISIBILITY_SYNC_MIN_GAP_MS = 1_500
 const RECONNECT_BACKOFF_MS = [1_500, 3_000, 6_000, 12_000, 25_000] as const
+const CLOUD_IDS_STORAGE_PREFIX = 'mineiq.workspace.cloudIds.v2.'
+const DELETED_TOMBSTONES_PREFIX = 'mineiq.workspace.deleted.v2.'
+const MAX_TOMBSTONES_PER_TYPE = 200
+const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
+interface KnownCloudIdsState {
+  sessions: string[]
+  library: string[]
+}
+
+interface DeletedTombstonesState {
+  sessions: Record<string, number>
+  library: Record<string, number>
+}
+
+function loadKnownCloudIds(userId: string): {
+  sessions: Set<string>
+  library: Set<string>
+} {
+  if (typeof window === 'undefined') {
+    return { sessions: new Set(), library: new Set() }
+  }
+  try {
+    const raw = window.localStorage.getItem(
+      `${CLOUD_IDS_STORAGE_PREFIX}${userId}`,
+    )
+    if (!raw) return { sessions: new Set(), library: new Set() }
+    const parsed = JSON.parse(raw) as Partial<KnownCloudIdsState>
+    return {
+      sessions: new Set(
+        Array.isArray(parsed.sessions)
+          ? parsed.sessions.filter((s): s is string => typeof s === 'string')
+          : [],
+      ),
+      library: new Set(
+        Array.isArray(parsed.library)
+          ? parsed.library.filter((s): s is string => typeof s === 'string')
+          : [],
+      ),
+    }
+  } catch {
+    return { sessions: new Set(), library: new Set() }
+  }
+}
+
+function saveKnownCloudIds(
+  userId: string,
+  state: { sessions: Set<string>; library: Set<string> },
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    const payload: KnownCloudIdsState = {
+      sessions: Array.from(state.sessions).slice(0, MAX_SYNC_SESSIONS * 2),
+      library: Array.from(state.library).slice(0, MAX_SYNC_LIBRARY * 2),
+    }
+    window.localStorage.setItem(
+      `${CLOUD_IDS_STORAGE_PREFIX}${userId}`,
+      JSON.stringify(payload),
+    )
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function pruneTombstoneMap(
+  raw: Record<string, number>,
+  now: number,
+): Record<string, number> {
+  const entries = Object.entries(raw)
+    .filter(
+      ([id, ts]) =>
+        typeof id === 'string' &&
+        id.length > 0 &&
+        typeof ts === 'number' &&
+        Number.isFinite(ts) &&
+        now - ts <= TOMBSTONE_TTL_MS,
+    )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_TOMBSTONES_PER_TYPE)
+  return Object.fromEntries(entries)
+}
+
+function loadDeletedTombstones(userId: string): DeletedTombstonesState {
+  if (typeof window === 'undefined') {
+    return { sessions: {}, library: {} }
+  }
+  try {
+    const raw = window.localStorage.getItem(
+      `${DELETED_TOMBSTONES_PREFIX}${userId}`,
+    )
+    if (!raw) return { sessions: {}, library: {} }
+    const parsed = JSON.parse(raw) as Partial<DeletedTombstonesState>
+    const now = Date.now()
+    return {
+      sessions:
+        parsed.sessions && typeof parsed.sessions === 'object'
+          ? pruneTombstoneMap(parsed.sessions, now)
+          : {},
+      library:
+        parsed.library && typeof parsed.library === 'object'
+          ? pruneTombstoneMap(parsed.library, now)
+          : {},
+    }
+  } catch {
+    return { sessions: {}, library: {} }
+  }
+}
+
+function saveDeletedTombstones(
+  userId: string,
+  state: DeletedTombstonesState,
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    const now = Date.now()
+    window.localStorage.setItem(
+      `${DELETED_TOMBSTONES_PREFIX}${userId}`,
+      JSON.stringify({
+        sessions: pruneTombstoneMap(state.sessions, now),
+        library: pruneTombstoneMap(state.library, now),
+      }),
+    )
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function recordLocalDeletion(
+  userId: string,
+  kind: 'sessions' | 'library',
+  id: string,
+): void {
+  const state = loadDeletedTombstones(userId)
+  state[kind][id] = Date.now()
+  saveDeletedTombstones(userId, state)
+}
+
+function clearLocalDeletion(
+  userId: string,
+  kind: 'sessions' | 'library',
+  id: string,
+): void {
+  const state = loadDeletedTombstones(userId)
+  if (id in state[kind]) {
+    delete state[kind][id]
+    saveDeletedTombstones(userId, state)
+  }
+}
 
 const VALID_ATTACHMENT_KINDS = new Set<AttachmentKind>([
   'image',
@@ -478,6 +626,7 @@ export async function upsertCloudSessions(
   for (const s of sessions) {
     inFlightSessionDeletes.delete(s.id)
     inFlightSessionUpserts.set(s.id, s)
+    clearLocalDeletion(ctx.userId, 'sessions', s.id)
   }
 
   try {
@@ -495,6 +644,11 @@ export async function upsertCloudSessions(
         body: JSON.stringify(payload),
       },
     )
+    if (res.ok) {
+      const known = loadKnownCloudIds(ctx.userId)
+      for (const s of sessions) known.sessions.add(s.id)
+      saveKnownCloudIds(ctx.userId, known)
+    }
     return res.ok
   } catch {
     return false
@@ -513,6 +667,7 @@ export async function deleteCloudSession(sessionId: string): Promise<boolean> {
 
   inFlightSessionUpserts.delete(sessionId)
   inFlightSessionDeletes.add(sessionId)
+  recordLocalDeletion(ctx.userId, 'sessions', sessionId)
 
   try {
     const url = `${ctx.supabaseUrl}/rest/v1/mineiq_workspace_sessions?id=eq.${encodeURIComponent(sessionId)}&user_id=eq.${encodeURIComponent(ctx.userId)}`
@@ -524,6 +679,12 @@ export async function deleteCloudSession(sessionId: string): Promise<boolean> {
         Prefer: 'return=minimal',
       },
     })
+    if (res.ok) {
+      const known = loadKnownCloudIds(ctx.userId)
+      known.sessions.delete(sessionId)
+      saveKnownCloudIds(ctx.userId, known)
+      clearLocalDeletion(ctx.userId, 'sessions', sessionId)
+    }
     return res.ok
   } catch {
     return false
@@ -542,6 +703,7 @@ export async function upsertCloudLibraryAssets(
   for (const a of assets) {
     inFlightLibraryDeletes.delete(a.id)
     inFlightLibraryUpserts.set(a.id, a)
+    clearLocalDeletion(ctx.userId, 'library', a.id)
   }
 
   try {
@@ -561,6 +723,11 @@ export async function upsertCloudLibraryAssets(
         body: JSON.stringify(payload),
       },
     )
+    if (res.ok) {
+      const known = loadKnownCloudIds(ctx.userId)
+      for (const a of assets) known.library.add(a.id)
+      saveKnownCloudIds(ctx.userId, known)
+    }
     return res.ok
   } catch {
     return false
@@ -579,6 +746,7 @@ export async function deleteCloudLibraryAsset(assetId: string): Promise<boolean>
 
   inFlightLibraryUpserts.delete(assetId)
   inFlightLibraryDeletes.add(assetId)
+  recordLocalDeletion(ctx.userId, 'library', assetId)
 
   try {
     const url = `${ctx.supabaseUrl}/rest/v1/mineiq_workspace_library?id=eq.${encodeURIComponent(assetId)}&user_id=eq.${encodeURIComponent(ctx.userId)}`
@@ -590,6 +758,12 @@ export async function deleteCloudLibraryAsset(assetId: string): Promise<boolean>
         Prefer: 'return=minimal',
       },
     })
+    if (res.ok) {
+      const known = loadKnownCloudIds(ctx.userId)
+      known.library.delete(assetId)
+      saveKnownCloudIds(ctx.userId, known)
+      clearLocalDeletion(ctx.userId, 'library', assetId)
+    }
     return res.ok
   } catch {
     return false
@@ -599,9 +773,14 @@ export async function deleteCloudLibraryAsset(assetId: string): Promise<boolean>
 }
 
 /**
- * Fetches Recents and Library from Supabase for the signed-in user, performs
- * a one-time deduplicated migration of any legacy v1 localStorage records, and
- * updates user-scoped v2 local caches without altering the initial welcome view.
+ * Performs true two-way reconciliation between Supabase and local user-scoped
+ * caches (`v2.${userId}` plus any legacy `v1` records):
+ *  - Merges remote and local items by `id`.
+ *  - Resolves conflicts by latest `updated_at` (or `created_at` for Library).
+ *  - Upserts local-only or newer local items up to Supabase so PC and mobile
+ *    converge to the exact same chats and Library items/count.
+ *  - Respects cross-device deletions (via previously synced IDs and local tombstones)
+ *    without resurrecting deleted items, and keeps the fresh welcoming view clean.
  */
 export async function syncWorkspaceFromCloud(
   expectedUserId?: string,
@@ -622,47 +801,109 @@ export async function syncWorkspaceFromCloud(
     return { sessionsSynced: false, librarySynced: false }
   }
 
+  const knownCloudIds = loadKnownCloudIds(userId)
+  const tombstones = loadDeletedTombstones(userId)
   let sessionsSynced = false
   let librarySynced = false
 
   if (remoteSessions !== null) {
-    const byId = new Map<string, ConversationSession>()
+    const remoteById = new Map<string, ConversationSession>()
     for (const remote of remoteSessions) {
-      if (!inFlightSessionDeletes.has(remote.id)) {
-        byId.set(remote.id, remote)
+      remoteById.set(remote.id, remote)
+    }
+
+    // Collect local candidates from both user-scoped v2 and legacy v1
+    const localV2 = loadSessions(userId)
+    const legacyV1 = loadLegacyV1Sessions()
+    const localById = new Map<string, ConversationSession>()
+    for (const item of [...legacyV1, ...localV2]) {
+      const prev = localById.get(item.id)
+      if (!prev || item.updatedAt > prev.updatedAt) {
+        localById.set(item.id, item)
       }
     }
 
-    // One-time migration of legacy v1 local sessions (deduplicated by id)
-    const legacySessions = loadLegacyV1Sessions()
-    const legacyToUpload: ConversationSession[] = []
-    for (const item of legacySessions) {
-      if (!byId.has(item.id) && !inFlightSessionDeletes.has(item.id)) {
-        byId.set(item.id, item)
-        legacyToUpload.push(item)
+    const mergedById = new Map<string, ConversationSession>()
+    const sessionsToUpload: ConversationSession[] = []
+    const sessionsToDeleteRemote: string[] = []
+
+    // 1. Apply remote rows (honoring any newer pending local delete tombstone)
+    for (const remote of remoteSessions) {
+      if (inFlightSessionDeletes.has(remote.id)) continue
+      const deletedAt = tombstones.sessions[remote.id]
+      if (deletedAt !== undefined && deletedAt >= remote.updatedAt) {
+        sessionsToDeleteRemote.push(remote.id)
+        continue
+      }
+      if (deletedAt !== undefined && remote.updatedAt > deletedAt) {
+        delete tombstones.sessions[remote.id]
+      }
+      mergedById.set(remote.id, remote)
+    }
+
+    // 2. Reconcile local v2 and legacy v1 rows against remote by id + updatedAt
+    for (const local of localById.values()) {
+      if (inFlightSessionDeletes.has(local.id)) continue
+      const deletedAt = tombstones.sessions[local.id]
+      if (deletedAt !== undefined && deletedAt >= local.updatedAt) continue
+
+      const remote = remoteById.get(local.id)
+      if (remote) {
+        if (local.updatedAt > remote.updatedAt) {
+          mergedById.set(local.id, local)
+          sessionsToUpload.push(local)
+        }
+      } else {
+        // If previously synced to cloud and now missing remotely, another device deleted it
+        const deletedRemotely =
+          knownCloudIds.sessions.has(local.id) &&
+          !inFlightSessionUpserts.has(local.id)
+        if (!deletedRemotely) {
+          mergedById.set(local.id, local)
+          sessionsToUpload.push(local)
+        }
       }
     }
 
-    // Preserve any brand-new local writes currently in-flight
+    // 3. Preserve any brand-new local writes currently in-flight
     for (const [id, pending] of inFlightSessionUpserts.entries()) {
-      const existing = byId.get(id)
+      const existing = mergedById.get(id)
       if (!existing || pending.updatedAt >= existing.updatedAt) {
-        byId.set(id, pending)
+        mergedById.set(id, pending)
       }
     }
 
-    if (legacyToUpload.length > 0) {
-      const uploaded = await upsertCloudSessions(legacyToUpload)
-      if (uploaded) {
-        clearLegacyV1Sessions()
-      }
-    } else if (legacySessions.length > 0) {
+    let uploadedOk = true
+    if (sessionsToUpload.length > 0) {
+      uploadedOk = await upsertCloudSessions(sessionsToUpload)
+    }
+    if (sessionsToDeleteRemote.length > 0) {
+      await Promise.all(
+        sessionsToDeleteRemote.map((id) => deleteCloudSession(id)),
+      )
+    }
+
+    if (legacyV1.length > 0 && uploadedOk) {
       clearLegacyV1Sessions()
     }
 
     if (loadAuthSession()?.user?.id === userId) {
+      const nextKnownSessions = new Set<string>(remoteById.keys())
+      if (uploadedOk) {
+        for (const uploaded of sessionsToUpload) {
+          nextKnownSessions.add(uploaded.id)
+        }
+      }
+      for (const deletedId of sessionsToDeleteRemote) {
+        nextKnownSessions.delete(deletedId)
+        delete tombstones.sessions[deletedId]
+      }
+      knownCloudIds.sessions = nextKnownSessions
+      saveKnownCloudIds(userId, knownCloudIds)
+      saveDeletedTombstones(userId, tombstones)
+
       replaceWorkspaceSessionsFromCloud(
-        sortSessions(Array.from(byId.values())),
+        sortSessions(Array.from(mergedById.values())),
         userId,
       )
       sessionsSynced = true
@@ -670,39 +911,100 @@ export async function syncWorkspaceFromCloud(
   }
 
   if (remoteLibrary !== null) {
-    const byId = new Map<string, LibraryAsset>()
+    const remoteById = new Map<string, LibraryAsset>()
     for (const remote of remoteLibrary) {
-      if (!inFlightLibraryDeletes.has(remote.id)) {
-        byId.set(remote.id, remote)
+      remoteById.set(remote.id, remote)
+    }
+
+    const localV2 = loadLibraryAssets(userId)
+    const legacyV1 = loadLegacyV1LibraryAssets()
+    const localById = new Map<string, LibraryAsset>()
+    for (const item of [...legacyV1, ...localV2]) {
+      const prev = localById.get(item.id)
+      if (!prev || item.uploadedAt > prev.uploadedAt) {
+        localById.set(item.id, item)
       }
     }
 
-    // One-time migration of legacy v1 local library items (deduplicated by id)
-    const legacyLibrary = loadLegacyV1LibraryAssets()
-    const legacyToUpload: LibraryAsset[] = []
-    for (const item of legacyLibrary) {
-      if (!byId.has(item.id) && !inFlightLibraryDeletes.has(item.id)) {
-        byId.set(item.id, item)
-        legacyToUpload.push(item)
+    const mergedById = new Map<string, LibraryAsset>()
+    const libraryToUpload: LibraryAsset[] = []
+    const libraryToDeleteRemote: string[] = []
+
+    // 1. Apply remote Library rows
+    for (const remote of remoteLibrary) {
+      if (inFlightLibraryDeletes.has(remote.id)) continue
+      const deletedAt = tombstones.library[remote.id]
+      if (deletedAt !== undefined && deletedAt >= remote.uploadedAt) {
+        libraryToDeleteRemote.push(remote.id)
+        continue
+      }
+      if (deletedAt !== undefined && remote.uploadedAt > deletedAt) {
+        delete tombstones.library[remote.id]
+      }
+      mergedById.set(remote.id, remote)
+    }
+
+    // 2. Reconcile local v2 and legacy v1 Library rows against remote
+    for (const local of localById.values()) {
+      if (inFlightLibraryDeletes.has(local.id)) continue
+      const deletedAt = tombstones.library[local.id]
+      if (deletedAt !== undefined && deletedAt >= local.uploadedAt) continue
+
+      const remote = remoteById.get(local.id)
+      if (remote) {
+        if (local.uploadedAt > remote.uploadedAt) {
+          mergedById.set(local.id, local)
+          libraryToUpload.push(local)
+        }
+      } else {
+        const deletedRemotely =
+          knownCloudIds.library.has(local.id) &&
+          !inFlightLibraryUpserts.has(local.id)
+        if (!deletedRemotely) {
+          mergedById.set(local.id, local)
+          libraryToUpload.push(local)
+        }
       }
     }
 
+    // 3. Preserve in-flight local uploads
     for (const [id, pending] of inFlightLibraryUpserts.entries()) {
-      byId.set(id, pending)
+      mergedById.set(id, pending)
     }
 
-    if (legacyToUpload.length > 0) {
-      const uploaded = await upsertCloudLibraryAssets(legacyToUpload)
-      if (uploaded) {
-        clearLegacyV1LibraryAssets()
-      }
-    } else if (legacyLibrary.length > 0) {
+    let uploadedOk = true
+    if (libraryToUpload.length > 0) {
+      uploadedOk = await upsertCloudLibraryAssets(libraryToUpload)
+    }
+    if (libraryToDeleteRemote.length > 0) {
+      await Promise.all(
+        libraryToDeleteRemote.map((id) => deleteCloudLibraryAsset(id)),
+      )
+    }
+
+    if (legacyV1.length > 0 && uploadedOk) {
       clearLegacyV1LibraryAssets()
     }
 
     if (loadAuthSession()?.user?.id === userId) {
+      const nextKnownLibrary = new Set<string>(remoteById.keys())
+      if (uploadedOk) {
+        for (const uploaded of libraryToUpload) {
+          nextKnownLibrary.add(uploaded.id)
+        }
+      }
+      for (const deletedId of libraryToDeleteRemote) {
+        nextKnownLibrary.delete(deletedId)
+        delete tombstones.library[deletedId]
+      }
+      knownCloudIds.library = nextKnownLibrary
+      saveKnownCloudIds(userId, knownCloudIds)
+      saveDeletedTombstones(userId, tombstones)
+
       replaceWorkspaceLibraryFromCloud(
-        Array.from(byId.values()).sort((a, b) => b.uploadedAt - a.uploadedAt),
+        Array.from(mergedById.values()).sort(
+          (a, b) => b.uploadedAt - a.uploadedAt,
+        ),
         userId,
       )
       librarySynced = true
@@ -796,6 +1098,7 @@ export function applyRealtimeWorkspaceChange(
   if (loadAuthSession()?.user?.id !== userId) return false
 
   if (change.table === 'mineiq_workspace_sessions') {
+    const known = loadKnownCloudIds(userId)
     if (change.eventType === 'DELETE') {
       const deletedId =
         typeof change.oldRecord?.id === 'string'
@@ -804,6 +1107,8 @@ export function applyRealtimeWorkspaceChange(
             ? change.record.id
             : ''
       if (!deletedId) return false
+      known.sessions.delete(deletedId)
+      saveKnownCloudIds(userId, known)
       const current = loadSessions(userId)
       const next = current.filter((s) => s.id !== deletedId)
       replaceWorkspaceSessionsFromCloud(next, userId)
@@ -812,6 +1117,9 @@ export function applyRealtimeWorkspaceChange(
 
     const parsed = parseCloudSessionRow(change.record)
     if (!parsed) return false
+    known.sessions.add(parsed.id)
+    saveKnownCloudIds(userId, known)
+    clearLocalDeletion(userId, 'sessions', parsed.id)
     const current = loadSessions(userId)
     const filtered = current.filter((s) => s.id !== parsed.id)
     replaceWorkspaceSessionsFromCloud(sortSessions([parsed, ...filtered]), userId)
@@ -819,6 +1127,7 @@ export function applyRealtimeWorkspaceChange(
   }
 
   if (change.table === 'mineiq_workspace_library') {
+    const known = loadKnownCloudIds(userId)
     if (change.eventType === 'DELETE') {
       const deletedId =
         typeof change.oldRecord?.id === 'string'
@@ -827,6 +1136,8 @@ export function applyRealtimeWorkspaceChange(
             ? change.record.id
             : ''
       if (!deletedId) return false
+      known.library.delete(deletedId)
+      saveKnownCloudIds(userId, known)
       const current = loadLibraryAssets(userId)
       const next = current.filter((item) => item.id !== deletedId)
       replaceWorkspaceLibraryFromCloud(next, userId)
@@ -835,6 +1146,9 @@ export function applyRealtimeWorkspaceChange(
 
     const parsed = parseCloudLibraryRow(change.record)
     if (!parsed) return false
+    known.library.add(parsed.id)
+    saveKnownCloudIds(userId, known)
+    clearLocalDeletion(userId, 'library', parsed.id)
     const current = loadLibraryAssets(userId)
     const filtered = current.filter((item) => item.id !== parsed.id)
     replaceWorkspaceLibraryFromCloud(
@@ -870,6 +1184,7 @@ class WorkspaceCloudSyncController {
     void this.connectRealtime()
 
     document.addEventListener('visibilitychange', this.handleVisibilityChange)
+    window.addEventListener('focus', this.handleWindowFocus)
     window.addEventListener('online', this.handleOnline)
     window.addEventListener(AUTH_EVENT, this.handleAuthChange)
   }
@@ -883,6 +1198,7 @@ class WorkspaceCloudSyncController {
       )
     }
     if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', this.handleWindowFocus)
       window.removeEventListener('online', this.handleOnline)
       window.removeEventListener(AUTH_EVENT, this.handleAuthChange)
     }
@@ -925,6 +1241,11 @@ class WorkspaceCloudSyncController {
 
   private handleVisibilityChange = (): void => {
     if (this.closed || document.visibilityState !== 'visible') return
+    this.triggerResyncAndEnsureSocket()
+  }
+
+  private handleWindowFocus = (): void => {
+    if (this.closed) return
     this.triggerResyncAndEnsureSocket()
   }
 

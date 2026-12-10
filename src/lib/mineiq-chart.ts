@@ -252,13 +252,23 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
       : Array.isArray(parsed.xAxis)
         ? parsed.xAxis
         : null
+  const rawSeriesList = Array.isArray(parsed.series)
+    ? parsed.series
+    : Array.isArray(parsed.datasets)
+      ? parsed.datasets
+      : null
+  const rawTabularData = Array.isArray(parsed.data)
+    ? parsed.data
+    : Array.isArray(parsed.points)
+      ? parsed.points
+      : null
 
-  if (rawLabels && Array.isArray(parsed.series)) {
+  if (rawLabels && rawSeriesList) {
     labels = rawLabels
       .slice(0, MAX_POINTS)
       .map((item, idx) => formatLabelValue(item, idx))
 
-    for (const rawSeries of parsed.series.slice(0, MAX_SERIES)) {
+    for (const rawSeries of rawSeriesList.slice(0, MAX_SERIES)) {
       if (!isSafeRecord(rawSeries)) continue
       const rawVals = rawSeries.values ?? rawSeries.data
       if (!isFiniteNumberArray(rawVals)) continue
@@ -285,8 +295,8 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
         ) || 'Value',
       values: parsed.values.slice(0, labels.length),
     })
-  } else if (Array.isArray(parsed.data) && parsed.data.length > 0) {
-    const normalized = normalizeTabularDataRows(parsed.data)
+  } else if (rawTabularData && rawTabularData.length > 0) {
+    const normalized = normalizeTabularDataRows(rawTabularData)
     if (!normalized) return null
     labels = normalized.labels
     series.push(...normalized.series)
@@ -643,4 +653,313 @@ export function replaceChartsWithPlainTextSummary(
   }
 
   return parts.join('\n\n')
+}
+
+/* -------------------------------------------------------------------------- */
+/* Safe Fallback Extractor for Chart-Intent Prompts with Numeric Tables/Lists */
+/* -------------------------------------------------------------------------- */
+
+const CHART_INTENT_PROMPT_PATTERN =
+  /\b(?:chart|graph|plot|curve|histogram|bar\s+chart|line\s+chart|area\s+chart|trend(?:\s+line)?|visuali[sz](?:e|ation)|grafu|chati)\b/i
+
+export function isChartIntentPrompt(prompt?: string | null): boolean {
+  if (!prompt || typeof prompt !== 'string') return false
+  return CHART_INTENT_PROMPT_PATTERN.test(prompt)
+}
+
+function stripInlineCellFormatting(raw: string): string {
+  return raw
+    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function parseStrictNumericCell(
+  raw: string,
+): { value: number; unit?: string } | null {
+  const cleaned = stripInlineCellFormatting(raw)
+  if (!cleaned) return null
+  // Reject ranges (e.g. "10-20", "10 to 20") and ISO dates (e.g. "2024-01-15")
+  if (/\d\s*(?:–|—|-|\bto\b)\s*\d/i.test(cleaned)) return null
+
+  const match =
+    /^(?:(USD|TZS|\$|€|£)\s*)?([+-]?\d{1,3}(?:,\d{3})*(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)(?:\s*(%|USD\/oz|USD\/t|\$\/oz|\$\/t|g\/t|kg\/m3|kg\/t|MJ\/t|m3\/s|koz|Moz|kt|Mt|oz|mm|cm|km|m|kg|t))?$/i.exec(
+      cleaned,
+    )
+  if (!match) return null
+
+  const num = Number(match[2].replace(/,/g, ''))
+  if (!Number.isFinite(num)) return null
+
+  const prefix = match[1]?.trim()
+  const suffix = match[3]?.trim()
+  const unit = suffix || (prefix === '$' ? 'USD' : prefix) || undefined
+  return { value: num, unit }
+}
+
+function extractHeaderNameAndUnit(rawHeader: string): {
+  name: string
+  unit?: string
+} {
+  const clean = stripInlineCellFormatting(rawHeader)
+  const unitMatch = /^(.*?)\s*\(([^()]{1,20})\)\s*$/.exec(clean)
+  if (unitMatch && unitMatch[1].trim()) {
+    return {
+      name: sanitizeChartPlainString(unitMatch[1], 48) || clean,
+      unit: sanitizeChartPlainString(unitMatch[2], 20) || undefined,
+    }
+  }
+  return { name: sanitizeChartPlainString(clean, 48) || clean }
+}
+
+function inferFallbackChartType(
+  prompt: string,
+  labels: string[],
+): MineiqChartType {
+  if (/\b(?:area\s+chart|area\s+graph|area\s+plot)\b/i.test(prompt)) {
+    return 'area'
+  }
+  if (
+    /\b(?:bar\s+chart|bar\s+graph|histogram|column\s+chart)\b/i.test(prompt)
+  ) {
+    return 'bar'
+  }
+  if (/\b(?:line\s+chart|line\s+graph|curve|trend)\b/i.test(prompt)) {
+    return 'line'
+  }
+  const sequentialCount = labels.filter((lbl) =>
+    /^(?:(?:19|20)\d{2}|Q[1-4](?:\s*\d{2,4})?|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d+(?:\.\d+)?(?:\s*[a-zA-Z/%]+)?)$/i.test(
+      lbl.trim(),
+    ),
+  ).length
+  return sequentialCount >= Math.ceil(labels.length * 0.7) ? 'line' : 'bar'
+}
+
+function deriveFallbackTitle(
+  heading: string | null,
+  prompt: string,
+): string {
+  if (heading) {
+    const cleanHeading = sanitizeChartPlainString(
+      stripInlineCellFormatting(heading),
+      110,
+    )
+    if (cleanHeading) return cleanHeading
+  }
+  const cleanPrompt = sanitizeChartPlainString(
+    prompt
+      .replace(
+        /^(?:please\s+)?(?:plot|draw|show|create|generate|give\s+me|make)\s+(?:a\s+|an\s+|the\s+)?(?:line\s+|bar\s+|area\s+)?(?:chart|graph|plot|curve)\s+(?:of|for|showing|comparing)?\s*/i,
+        '',
+      )
+      .replace(/[?.!]+$/, ''),
+    90,
+  )
+  return cleanPrompt || 'Quantitative summary'
+}
+
+function isMarkdownTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed.includes('|')) return false
+  const cells = trimmed
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim())
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c))
+}
+
+function splitMarkdownTableLine(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim())
+}
+
+/**
+ * Safely extracts a validated visual chart specification from structured numeric
+ * Markdown tables or bullet series when the user explicitly asked for a chart/graph/curve
+ * and the assistant reply omitted an explicit `mineiq-chart` JSON block.
+ */
+export function extractFallbackChartFromMarkdown(
+  markdown: string,
+  prompt?: string | null,
+): MineiqChartSpec | null {
+  if (!isChartIntentPrompt(prompt)) return null
+
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
+  let inCodeFence = false
+  let lastHeading: string | null = null
+
+  // Pass 1: Look for a structured GFM Markdown table with >= 2 rows and >= 1 strictly numeric series column
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence) continue
+
+    const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed)
+    if (headingMatch) {
+      lastHeading = headingMatch[1]
+      continue
+    }
+
+    if (
+      trimmed.includes('|') &&
+      i + 1 < lines.length &&
+      isMarkdownTableSeparatorLine(lines[i + 1])
+    ) {
+      const headers = splitMarkdownTableLine(trimmed)
+      if (headers.length < 2) continue
+
+      const rows: string[][] = []
+      let j = i + 2
+      while (j < lines.length) {
+        const rowTrimmed = lines[j].trim()
+        if (!rowTrimmed || !rowTrimmed.includes('|')) break
+        const cells = splitMarkdownTableLine(rowTrimmed)
+        rows.push(headers.map((_, colIdx) => cells[colIdx] ?? ''))
+        j += 1
+      }
+
+      if (rows.length >= 2) {
+        const limitedRows = rows.slice(0, MAX_POINTS)
+        const labels = limitedRows.map((row, idx) =>
+          sanitizeChartPlainString(stripInlineCellFormatting(row[0]), 28) ||
+          `Point ${idx + 1}`,
+        )
+
+        const series: Array<{ name: string; values: number[]; unit?: string }> =
+          []
+        for (
+          let col = 1;
+          col < headers.length && series.length < MAX_SERIES;
+          col++
+        ) {
+          const parsedCells = limitedRows.map((row) =>
+            parseStrictNumericCell(row[col]),
+          )
+          if (parsedCells.every((c) => c !== null)) {
+            const headerMeta = extractHeaderNameAndUnit(headers[col])
+            const inferredUnit =
+              headerMeta.unit ??
+              parsedCells.find((c) => c?.unit)?.unit ??
+              undefined
+            series.push({
+              name: headerMeta.name || `Series ${series.length + 1}`,
+              values: parsedCells.map((c) => c!.value),
+              ...(inferredUnit ? { unit: inferredUnit } : {}),
+            })
+          }
+        }
+
+        if (series.length > 0) {
+          const sharedUnit =
+            series.length === 1
+              ? series[0].unit
+              : series.every((s) => s.unit && s.unit === series[0].unit)
+                ? series[0].unit
+                : undefined
+          const xHeader = extractHeaderNameAndUnit(headers[0]).name
+          const yHeader =
+            series.length === 1 ? series[0].name : undefined
+
+          const validated = parseMineiqChartSpec(
+            JSON.stringify({
+              type: inferFallbackChartType(prompt ?? '', labels),
+              title: deriveFallbackTitle(lastHeading, prompt ?? ''),
+              xLabel: xHeader || undefined,
+              yLabel: yHeader,
+              unit: sharedUnit,
+              labels,
+              series,
+            }),
+          )
+          if (validated) return validated
+        }
+      }
+
+      i = j - 1
+    }
+  }
+
+  // Pass 2: Structured numeric bullet/list series (e.g. "- 2021: 1,799 USD/oz")
+  inCodeFence = false
+  lastHeading = null
+  let runLabels: string[] = []
+  let runValues: number[] = []
+  let runUnit: string | undefined
+
+  const flushSeriesRun = (): MineiqChartSpec | null => {
+    if (runLabels.length < 2) return null
+    return parseMineiqChartSpec(
+      JSON.stringify({
+        type: inferFallbackChartType(prompt ?? '', runLabels),
+        title: deriveFallbackTitle(lastHeading, prompt ?? ''),
+        unit: runUnit,
+        labels: runLabels,
+        series: [
+          {
+            name: deriveFallbackTitle(lastHeading, prompt ?? '').slice(0, 42),
+            values: runValues,
+            ...(runUnit ? { unit: runUnit } : {}),
+          },
+        ],
+      }),
+    )
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence) continue
+
+    const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed)
+    if (headingMatch) {
+      const candidate = flushSeriesRun()
+      if (candidate) return candidate
+      runLabels = []
+      runValues = []
+      runUnit = undefined
+      lastHeading = headingMatch[1]
+      continue
+    }
+
+    const bulletMatch =
+      /^(?:[-*•]|\d+[.)])\s+([^:\n]{1,36}):\s*([^\n]{1,36})$/.exec(trimmed)
+    if (bulletMatch) {
+      const label = sanitizeChartPlainString(
+        stripInlineCellFormatting(bulletMatch[1]),
+        28,
+      )
+      const parsedVal = parseStrictNumericCell(bulletMatch[2])
+      if (label && parsedVal) {
+        runLabels.push(label)
+        runValues.push(parsedVal.value)
+        if (!runUnit && parsedVal.unit) {
+          runUnit = parsedVal.unit
+        }
+        continue
+      }
+    }
+
+    const candidate = flushSeriesRun()
+    if (candidate) return candidate
+    runLabels = []
+    runValues = []
+    runUnit = undefined
+  }
+
+  return flushSeriesRun()
 }

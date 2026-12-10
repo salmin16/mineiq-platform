@@ -7,6 +7,8 @@ export const AUTH_EVENT = 'mineiq:auth-session'
 
 const USER_SESSIONS_CACHE_PREFIX = 'mineiq.workspace.sessions.v2.'
 const USER_LIBRARY_CACHE_PREFIX = 'mineiq.workspace.library.v2.'
+const USER_CLOUD_IDS_PREFIX = 'mineiq.workspace.cloudIds.v2.'
+const USER_DELETED_TOMBSTONES_PREFIX = 'mineiq.workspace.deleted.v2.'
 const WORKSPACE_ACTIVE_SESSION_KEY = 'mineiq.workspace.activeSession.v1'
 const WORKSPACE_NEW_CHAT_COUNT_KEY = 'mineiq.workspace.newChatCount.v1'
 const WORKSPACE_USE_IN_CHAT_KEY = 'mineiq.workspace.useInChat.v1'
@@ -18,6 +20,10 @@ export function clearUserScopedWorkspaceCaches(userId?: string | null): void {
     if (cleanId) {
       window.localStorage.removeItem(`${USER_SESSIONS_CACHE_PREFIX}${cleanId}`)
       window.localStorage.removeItem(`${USER_LIBRARY_CACHE_PREFIX}${cleanId}`)
+      window.localStorage.removeItem(`${USER_CLOUD_IDS_PREFIX}${cleanId}`)
+      window.localStorage.removeItem(
+        `${USER_DELETED_TOMBSTONES_PREFIX}${cleanId}`,
+      )
     } else {
       const keysToRemove: string[] = []
       for (let i = 0; i < window.localStorage.length; i++) {
@@ -25,7 +31,9 @@ export function clearUserScopedWorkspaceCaches(userId?: string | null): void {
         if (
           key &&
           (key.startsWith(USER_SESSIONS_CACHE_PREFIX) ||
-            key.startsWith(USER_LIBRARY_CACHE_PREFIX))
+            key.startsWith(USER_LIBRARY_CACHE_PREFIX) ||
+            key.startsWith(USER_CLOUD_IDS_PREFIX) ||
+            key.startsWith(USER_DELETED_TOMBSTONES_PREFIX))
         ) {
           keysToRemove.push(key)
         }

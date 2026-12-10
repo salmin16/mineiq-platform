@@ -1901,7 +1901,7 @@ function AssistantMessageCard({
             </div>
           ) : null}
 
-          <StructuredReply text={message.content} />
+          <StructuredReply text={message.content} prompt={prompt} />
 
           {/* Understated inline compliance note for safety-critical disciplines */}
           {message.safetyCritical ? (

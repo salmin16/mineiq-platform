@@ -193,7 +193,15 @@ export function SharedChatPage() {
                         </h2>
                       </div>
                       <div className="mt-4">
-                        <StructuredReply text={msg.content} />
+                        <StructuredReply
+                          text={msg.content}
+                          prompt={
+                            idx > 0 &&
+                            state.record.messages[idx - 1].role === 'user'
+                              ? state.record.messages[idx - 1].content
+                              : undefined
+                          }
+                        />
                       </div>
                     </article>
                   ),

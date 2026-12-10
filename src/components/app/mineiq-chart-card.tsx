@@ -188,7 +188,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
   return (
     <figure
       aria-label={`Chart: ${spec.title}`}
-      className="my-1 min-w-0 max-w-full overflow-hidden rounded-2xl border border-border/80 bg-background/90 p-3.5 shadow-xs sm:p-5"
+      className="my-1 min-w-0 max-w-full overflow-hidden rounded-2xl border border-border/85 bg-card p-3.5 shadow-xs sm:p-5"
     >
       {/* Executive Header: title, subtitle and series legend with colored dot indicators and summary values */}
       <div className="space-y-2.5">
@@ -271,13 +271,14 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
         )}
       </div>
 
-      {/* Responsive SVG Plot */}
-      <div className="mt-3 w-full max-w-full overflow-hidden">
+      {/* Responsive SVG Plot with explicit container height to prevent collapsed/blank boxes */}
+      <div className="mt-3 h-64 w-full min-w-0 overflow-hidden sm:h-72">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+          preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={spec.title}
-          className="block h-auto w-full select-none"
+          className="block h-full w-full select-none"
           onMouseLeave={() => setActiveIndex(null)}
         >
           <defs>
@@ -292,14 +293,22 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                   x2="0"
                   y2="1"
                 >
-                  <stop offset="0%" stopColor={color} stopOpacity="0.28" />
-                  <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+                  <stop offset="0%" stopColor={color} stopOpacity="0.32" />
+                  <stop offset="100%" stopColor={color} stopOpacity="0.04" />
                 </linearGradient>
               )
             })}
           </defs>
 
-          {/* Subtle horizontal gridlines and Y-axis ticks */}
+          {/* Subtle horizontal gridlines, Y-axis line and Y-axis ticks */}
+          <line
+            x1={padLeft}
+            y1={padTop}
+            x2={padLeft}
+            y2={padTop + plotHeight}
+            stroke="var(--border)"
+            strokeWidth={1.2}
+          />
           {ticks.map((tickVal, idx) => {
             const y = toY(tickVal)
             return (
@@ -309,15 +318,16 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                   y1={y}
                   x2={svgWidth - padRight}
                   y2={y}
-                  stroke="currentColor"
-                  strokeOpacity={idx === 0 ? 0.22 : 0.1}
+                  stroke="var(--border)"
+                  strokeWidth={idx === 0 ? 1.25 : 1}
+                  strokeOpacity={idx === 0 ? 0.95 : 0.72}
                   strokeDasharray={idx === 0 ? undefined : '3 4'}
                 />
                 <text
                   x={padLeft - 8}
                   y={y + 4}
                   textAnchor="end"
-                  className="fill-muted-foreground font-data text-[11px]"
+                  className="fill-foreground/75 font-data text-[11px]"
                 >
                   {formatMetricNumber(tickVal)}
                 </text>
@@ -429,7 +439,7 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                       d={linePath}
                       fill="none"
                       stroke={color}
-                      strokeWidth={2.4}
+                      strokeWidth={2.6}
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
@@ -440,9 +450,9 @@ export function MineiqChartCard({ spec }: { spec: MineiqChartSpec }) {
                           key={pIdx}
                           cx={pt.x}
                           cy={pt.y}
-                          r={isActive ? 5.2 : 3.4}
+                          r={isActive ? 5.5 : 3.6}
                           fill={color}
-                          stroke="var(--background)"
+                          stroke="var(--card)"
                           strokeWidth={isActive ? 2 : 1.5}
                         />
                       )

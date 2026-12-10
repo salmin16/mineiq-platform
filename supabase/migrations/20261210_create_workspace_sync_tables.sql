@@ -1,7 +1,9 @@
--- MINEIQ Cross-Device Workspace Cloud Synchronization
+-- MINEIQ Cross-Device Workspace Cloud Synchronization (Idempotent Migration)
+-- Safe to re-run directly in the Supabase SQL Editor or via `supabase db push`.
+--
 -- Creates user-owned tables for Recents (`mineiq_workspace_sessions`) and
 -- Library (`mineiq_workspace_library`) with strict Row Level Security (RLS)
--- and Realtime publication support.
+-- and Supabase Realtime publication support.
 --
 -- Security invariants:
 --   * Every row is strictly scoped to `auth.uid() = user_id`.
@@ -19,8 +21,22 @@ create table if not exists public.mineiq_workspace_sessions (
   updated_at timestamptz not null default now()
 );
 
+-- Ensure columns exist cleanly if table was previously created partially
+alter table public.mineiq_workspace_sessions
+  add column if not exists environment text not null default 'general';
+alter table public.mineiq_workspace_sessions
+  add column if not exists pinned boolean not null default false;
+alter table public.mineiq_workspace_sessions
+  add column if not exists messages jsonb not null default '[]'::jsonb;
+alter table public.mineiq_workspace_sessions
+  add column if not exists created_at timestamptz not null default now();
+alter table public.mineiq_workspace_sessions
+  add column if not exists updated_at timestamptz not null default now();
+
 create index if not exists mineiq_workspace_sessions_user_updated_idx
   on public.mineiq_workspace_sessions (user_id, pinned desc, updated_at desc);
+
+grant select, insert, update, delete on public.mineiq_workspace_sessions to authenticated;
 
 alter table public.mineiq_workspace_sessions enable row level security;
 
@@ -66,8 +82,19 @@ create table if not exists public.mineiq_workspace_library (
   created_at timestamptz not null default now()
 );
 
+alter table public.mineiq_workspace_library
+  add column if not exists preview_text text;
+alter table public.mineiq_workspace_library
+  add column if not exists thumbnail_url text;
+alter table public.mineiq_workspace_library
+  add column if not exists session_id text;
+alter table public.mineiq_workspace_library
+  add column if not exists created_at timestamptz not null default now();
+
 create index if not exists mineiq_workspace_library_user_created_idx
   on public.mineiq_workspace_library (user_id, created_at desc);
+
+grant select, insert, update, delete on public.mineiq_workspace_library to authenticated;
 
 alter table public.mineiq_workspace_library enable row level security;
 

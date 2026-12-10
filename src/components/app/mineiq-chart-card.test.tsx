@@ -316,5 +316,63 @@ describe('mineiq-chart schema validation, security and responsive rendering', ()
       }),
     )
     expect(badRowTabular).toBeNull()
+
+    // Support Chart.js `datasets` and XY `points` aliases
+    const datasetsChart = parseMineiqChartSpec(
+      JSON.stringify({
+        type: 'line',
+        title: 'Recovery & Grade',
+        unit: '%',
+        labels: ['Shift 1', 'Shift 2', 'Shift 3'],
+        datasets: [{ label: 'CIL Recovery', data: [91.2, 92.4, 93.1] }],
+      }),
+    )
+    expect(datasetsChart).not.toBeNull()
+    expect(datasetsChart?.title).toBe('Recovery and Grade')
+    expect(datasetsChart?.series[0].values).toEqual([91.2, 92.4, 93.1])
+  })
+
+  it('renders an explicit-height chart container and extracts a safe fallback chart from numeric Markdown tables when the user asked for a chart/graph', () => {
+    const tableOnlyReply = [
+      '### Tanzanian Gold Price & Output',
+      '',
+      '| Year | Gold Price (USD/oz) | National Output (t) |',
+      '| --- | --- | --- |',
+      '| 2021 | 1,799 | 46.8 |',
+      '| 2022 | 1,801 | 48.1 |',
+      '| 2023 | 1,943 | 51.4 |',
+      '| 2024 | 2,388 | 54.9 |',
+    ].join('\n')
+
+    // With chart-intent prompt -> renders fallback visual chart with explicit container height
+    const { container, unmount } = render(
+      <StructuredReply
+        text={tableOnlyReply}
+        prompt="Plot a line chart of Tanzanian gold price and output from 2021 to 2024"
+      />,
+    )
+
+    const fig = screen.getByRole('figure', {
+      name: 'Chart: Tanzanian Gold Price and Output',
+    })
+    expect(fig).toBeInTheDocument()
+    expect(fig.closest('p')).toBeNull()
+    expect(fig.closest('pre')).toBeNull()
+    const plotContainer = fig.querySelector('svg')?.parentElement
+    expect(plotContainer?.className).toContain('h-64')
+    expect(plotContainer?.className).toContain('sm:h-72')
+    expect(plotContainer?.className).toContain('w-full')
+    expect(plotContainer?.className).toContain('min-w-0')
+    expect(container.querySelectorAll('path').length).toBeGreaterThanOrEqual(2)
+    unmount()
+
+    // Without chart-intent prompt -> stays a normal table without auto-inserting a chart
+    render(
+      <StructuredReply
+        text={tableOnlyReply}
+        prompt="Summarise Tanzanian gold royalties"
+      />,
+    )
+    expect(screen.queryByRole('figure')).not.toBeInTheDocument()
   })
 })
