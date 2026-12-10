@@ -404,12 +404,16 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
   }
 
   const obj = parsed as Record<string, unknown>;
-  const chartType =
-    typeof obj.type === "string" ? obj.type.trim().toLowerCase() : "";
-  if (!ALLOWED_CHART_TYPES.has(chartType)) return null;
+  const rawTypeField = obj.type ?? obj.chartType;
+  let explicitType: string | null = null;
+  if (rawTypeField !== undefined && rawTypeField !== null && rawTypeField !== "") {
+    if (typeof rawTypeField !== "string") return null;
+    const normalizedType = rawTypeField.trim().toLowerCase();
+    if (!ALLOWED_CHART_TYPES.has(normalizedType)) return null;
+    explicitType = normalizedType;
+  }
 
-  const title = sanitizeChartLabel(obj.title, 110) || "Engineering trend";
-  const unit = sanitizeChartLabel(obj.unit ?? obj.yUnit, 20) || undefined;
+  const rawTitle = sanitizeChartLabel(obj.title, 110);
   const xLabel =
     sanitizeChartLabel(
       obj.xLabel ??
@@ -424,6 +428,12 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
         (typeof obj.yAxis === "string" ? obj.yAxis : undefined),
       48,
     ) || undefined;
+  const parentheticalYUnit = yLabel
+    ? /\(([^()]{1,20})\)\s*$/.exec(yLabel)?.[1]
+    : undefined;
+  const unit =
+    sanitizeChartLabel(obj.unit ?? obj.yUnit ?? parentheticalYUnit, 20) ||
+    undefined;
 
   let labels: string[] = [];
   const series: Array<{ name: string; values: number[]; unit?: string }> = [];
@@ -435,15 +445,20 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
       : Array.isArray(obj.xAxis)
         ? obj.xAxis
         : null;
+  const rawSeriesList = Array.isArray(obj.series)
+    ? obj.series
+    : Array.isArray(obj.datasets)
+      ? obj.datasets
+      : null;
 
-  if (rawLabels && Array.isArray(obj.series)) {
+  if (rawLabels && rawSeriesList) {
     labels = rawLabels.slice(0, 24).map((item, idx) =>
       sanitizeChartLabel(
         typeof item === "number" && Number.isFinite(item) ? String(item) : item,
         28,
       ) || `Point ${idx + 1}`,
     );
-    for (const rawS of obj.series.slice(0, 5)) {
+    for (const rawS of rawSeriesList.slice(0, 5)) {
       if (!rawS || typeof rawS !== "object" || Array.isArray(rawS)) continue;
       const rec = rawS as Record<string, unknown>;
       const rawVals = rec.values ?? rec.data;
@@ -464,7 +479,7 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
         ...(seriesUnit ? { unit: seriesUnit } : {}),
       });
     }
-  } else if (Array.isArray(obj.data) && obj.data.length > 0) {
+  } else if (explicitType && Array.isArray(obj.data) && obj.data.length > 0) {
     const rows = obj.data.slice(0, 24);
     if (
       !rows.every((r) => Boolean(r && typeof r === "object" && !Array.isArray(r)))
@@ -536,6 +551,7 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
     return null;
   }
 
+  const chartType = explicitType ?? "line";
   const minPoints = chartType === "bar" ? 1 : 2;
   if (labels.length < minPoints || series.length === 0) return null;
   const pointCount = Math.min(
@@ -543,6 +559,15 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
     ...series.map((s) => s.values.length),
   );
   if (pointCount < minPoints) return null;
+
+  const fallbackTitle =
+    series.length === 1
+      ? series[0].name
+      : series
+          .slice(0, 3)
+          .map((s) => s.name)
+          .join(" and ");
+  const title = rawTitle || fallbackTitle || "Engineering trend";
 
   const normalized: Record<string, unknown> = {
     type: chartType,
@@ -561,7 +586,19 @@ function tryNormalizeChartPayload(rawJson: string): string | null {
   return `\n\n\`\`\`mineiq-chart\n${JSON.stringify(normalized, null, 2)}\n\`\`\`\n\n`;
 }
 
-const CHART_FENCE_LANGS = new Set(["", "mineiq-chart", "json", "jsonc", "chart"]);
+const CHART_FENCE_LANGS = new Set([
+  "",
+  "mineiq-chart",
+  "mineiq_chart",
+  "json",
+  "jsonc",
+  "json5",
+  "chart",
+  "chart-json",
+  "chart_json",
+  "text",
+  "plaintext",
+]);
 
 function normalizeMineiqChartBlocks(input: string): string {
   const text = input.replace(/\r\n/g, "\n");

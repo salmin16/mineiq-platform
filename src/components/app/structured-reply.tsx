@@ -258,22 +258,31 @@ function inspectPreChildForChart(
   | { kind: 'explicit-chart'; raw: string }
   | { kind: 'inferred-chart'; spec: NonNullable<ReturnType<typeof parseMineiqChartSpec>> }
   | null {
-  const child = Array.isArray(children) ? children[0] : children
-  if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) {
-    return null
-  }
-  const className = child.props.className ?? ''
-  const raw = extractPlainTextFromNode(child.props.children)
+  const childList = Array.isArray(children) ? children : [children]
+  const codeEl = childList.find((item) =>
+    isValidElement<{ className?: string; children?: ReactNode }>(item),
+  )
+  const className =
+    codeEl && isValidElement<{ className?: string }>(codeEl)
+      ? (codeEl.props.className ?? '')
+      : ''
+  const raw =
+    codeEl && isValidElement<{ children?: ReactNode }>(codeEl)
+      ? extractPlainTextFromNode(codeEl.props.children)
+      : extractPlainTextFromNode(children)
 
   // Always intercept explicit ```mineiq-chart blocks
-  if (/\blanguage-mineiq-chart\b/i.test(className)) {
+  if (/\blanguage-mineiq[-_]chart\b/i.test(className)) {
     return { kind: 'explicit-chart', raw }
   }
 
-  // Also intercept ```json or unlabeled fenced blocks whose JSON parses as a valid chart spec
+  // Also intercept ```json, unlabeled or plain-text fenced blocks whose JSON parses as a valid chart spec
   const isJsonOrUnlabeled =
-    !className || /\blanguage-(?:json|jsonc|chart)\b/i.test(className)
-  if (isJsonOrUnlabeled && raw.trim().startsWith('{')) {
+    !className ||
+    /\blanguage-(?:jsonc?|json5|chart|chart[-_]json|text|plaintext)\b/i.test(
+      className,
+    )
+  if (isJsonOrUnlabeled && raw.includes('{')) {
     const spec = parseMineiqChartSpec(raw)
     if (spec) {
       return { kind: 'inferred-chart', spec }

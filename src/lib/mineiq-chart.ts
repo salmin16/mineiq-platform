@@ -57,10 +57,35 @@ const PREFERRED_LABEL_KEYS = [
 const CHART_FENCE_LANGS = new Set([
   '',
   'mineiq-chart',
+  'mineiq_chart',
   'json',
   'jsonc',
+  'json5',
   'chart',
+  'chart-json',
+  'chart_json',
+  'text',
+  'plaintext',
 ])
+
+const EXPLICIT_CHART_FENCE_LANGS = new Set(['mineiq-chart', 'mineiq_chart'])
+
+const CHART_TYPE_ALIASES: Record<string, MineiqChartType> = {
+  line: 'line',
+  'line-chart': 'line',
+  line_chart: 'line',
+  area: 'area',
+  'area-chart': 'area',
+  area_chart: 'area',
+  bar: 'bar',
+  'bar-chart': 'bar',
+  bar_chart: 'bar',
+  column: 'bar',
+  'column-chart': 'bar',
+  column_chart: 'bar',
+  'grouped-bar': 'bar',
+  grouped_bar: 'bar',
+}
 
 function stripControlChars(input: string): string {
   let out = ''
@@ -190,40 +215,112 @@ function normalizeTabularDataRows(
   return { labels, series }
 }
 
-/**
- * Strictly parses and normalizes a `mineiq-chart` JSON payload.
- * Supports:
- *   1. `{ type, title, unit?, labels: string[], series: [{ name, values: number[], unit? }] }`
- *      (also accepts `series[].data` and `series[].label`, or single-series `{ labels, values }`)
- *   2. `{ type, title, unit?, data: Array<Record<string, string | number>> }`
- *      (auto-detects string/semantic label key such as `label`, `quarter`, `month`, `x`, `name`, `year`
- *       and all strictly finite numeric series keys)
- *
- * Returns null if the JSON is malformed, uses an unapproved chart type,
- * contains non-finite values, or lacks valid series data.
- */
-export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
+function stripTrailingCommasOutsideStrings(input: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (inString) {
+      out += ch
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+      out += ch
+      continue
+    }
+
+    if (ch === ',') {
+      let look = i + 1
+      while (look < input.length && /\s/.test(input[look])) look++
+      if (input[look] === '}' || input[look] === ']') {
+        continue
+      }
+    }
+
+    out += ch
+  }
+
+  return out
+}
+
+function safeParseChartJsonObject(rawJson: string): Record<string, unknown> | null {
   const trimmed = rawJson.trim()
   if (!trimmed || trimmed.length > MAX_RAW_JSON_CHARS) return null
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    return null
+  const tryParse = (candidate: string): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(candidate)
+      return isSafeRecord(parsed) ? parsed : null
+    } catch {
+      return null
+    }
   }
 
-  if (!isSafeRecord(parsed)) return null
+  const direct = tryParse(trimmed)
+  if (direct) return direct
 
-  const rawType =
-    typeof parsed.type === 'string' ? parsed.type.trim().toLowerCase() : ''
-  if (!ALLOWED_CHART_TYPES.has(rawType as MineiqChartType)) {
-    return null
+  // Retry cleanly with trailing commas stripped or balanced `{ ... }` extracted
+  const firstBrace = trimmed.indexOf('{')
+  if (firstBrace === -1) return null
+  const balanced = readBalancedJsonObject(trimmed, firstBrace)
+  if (!balanced) return null
+
+  return (
+    tryParse(balanced.json) ??
+    tryParse(stripTrailingCommasOutsideStrings(balanced.json))
+  )
+}
+
+function inferDefaultChartType(labels: string[]): MineiqChartType {
+  const sequentialCount = labels.filter((lbl) =>
+    /^(?:(?:19|20)\d{2}|Q[1-4](?:\s*\d{2,4})?|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d+(?:\.\d+)?(?:\s*[a-zA-Z/%]+)?)$/i.test(
+      lbl.trim(),
+    ),
+  ).length
+  return sequentialCount >= Math.ceil(labels.length * 0.6) ? 'line' : 'bar'
+}
+
+/**
+ * Strictly parses and normalizes a `mineiq-chart` JSON payload.
+ * Supports:
+ *   1. `{ type?, title?, xLabel?, yLabel?, unit?, labels: string[], series: [{ name, values: number[], unit? }] }`
+ *      (also accepts `datasets` for `series`, `series[].data` and `series[].label`, or single-series `{ labels, values }`)
+ *   2. `{ type?, title?, xLabel?, yLabel?, unit?, data: Array<Record<string, string | number>> }`
+ *      (auto-detects string/semantic label key such as `label`, `quarter`, `month`, `x`, `name`, `year`
+ *       and all strictly finite numeric series keys)
+ *
+ * Returns null if the JSON is malformed, explicitly specifies an unapproved chart type,
+ * contains non-finite values, or lacks valid series data.
+ */
+export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
+  const parsed = safeParseChartJsonObject(rawJson)
+  if (!parsed) return null
+
+  const rawTypeField = parsed.type ?? parsed.chartType
+  let explicitChartType: MineiqChartType | null = null
+  if (rawTypeField !== undefined && rawTypeField !== null && rawTypeField !== '') {
+    if (typeof rawTypeField !== 'string') return null
+    const normalizedType = rawTypeField.trim().toLowerCase()
+    const mapped =
+      ALLOWED_CHART_TYPES.has(normalizedType as MineiqChartType)
+        ? (normalizedType as MineiqChartType)
+        : CHART_TYPE_ALIASES[normalizedType]
+    if (!mapped) return null
+    explicitChartType = mapped
   }
-  const chartType = rawType as MineiqChartType
 
-  const title =
-    sanitizeChartPlainString(parsed.title, 110) || 'Engineering trend'
+  const rawTitle = sanitizeChartPlainString(parsed.title, 110)
   const subtitle = sanitizeChartPlainString(parsed.subtitle, 140) || undefined
   const xLabel =
     sanitizeChartPlainString(
@@ -239,8 +336,14 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
         (typeof parsed.yAxis === 'string' ? parsed.yAxis : undefined),
       48,
     ) || undefined
+  const parentheticalYUnit = yLabel
+    ? /\(([^()]{1,20})\)\s*$/.exec(yLabel)?.[1]
+    : undefined
   const unit =
-    sanitizeChartPlainString(parsed.unit ?? parsed.yUnit, 20) || undefined
+    sanitizeChartPlainString(
+      parsed.unit ?? parsed.yUnit ?? parentheticalYUnit,
+      20,
+    ) || undefined
 
   let labels: string[]
   const series: MineiqChartSeries[] = []
@@ -295,7 +398,7 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
         ) || 'Value',
       values: parsed.values.slice(0, labels.length),
     })
-  } else if (rawTabularData && rawTabularData.length > 0) {
+  } else if (rawTabularData && rawTabularData.length > 0 && explicitChartType) {
     const normalized = normalizeTabularDataRows(rawTabularData)
     if (!normalized) return null
     labels = normalized.labels
@@ -303,6 +406,9 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
   } else {
     return null
   }
+
+  const chartType: MineiqChartType =
+    explicitChartType ?? inferDefaultChartType(labels)
 
   const minPoints = chartType === 'bar' ? 1 : 2
   if (labels.length < minPoints || series.length === 0) {
@@ -314,6 +420,15 @@ export function parseMineiqChartSpec(rawJson: string): MineiqChartSpec | null {
     ...series.map((s) => s.values.length),
   )
   if (pointCount < minPoints) return null
+
+  const fallbackSeriesTitle =
+    series.length === 1
+      ? series[0].name
+      : series
+          .slice(0, 3)
+          .map((s) => s.name)
+          .join(' and ')
+  const title = rawTitle || fallbackSeriesTitle || 'Engineering trend'
 
   return {
     type: chartType,
@@ -505,7 +620,7 @@ export function extractChartSegments(rawText: string): MineiqMessageSegment[] {
           const langMatch = /^\s*([a-zA-Z0-9_-]*)\s*([\s\S]*)$/.exec(between)
           const rawLang = (langMatch?.[1] ?? '').toLowerCase()
           const rawBody = (langMatch?.[2] ?? '').trim()
-          const isExplicit = rawLang === 'mineiq-chart'
+          const isExplicit = EXPLICIT_CHART_FENCE_LANGS.has(rawLang)
           const candidateBody =
             rawLang && CHART_FENCE_LANGS.has(rawLang)
               ? rawBody
@@ -513,7 +628,7 @@ export function extractChartSegments(rawText: string): MineiqMessageSegment[] {
                 ? between.trim()
                 : ''
 
-          if (isExplicit || (CHART_FENCE_LANGS.has(rawLang) && candidateBody.startsWith('{'))) {
+          if (isExplicit || (CHART_FENCE_LANGS.has(rawLang) && candidateBody.includes('{'))) {
             const spec = parseMineiqChartSpec(candidateBody)
             if (spec) {
               flushMarkdown()
@@ -548,7 +663,7 @@ export function extractChartSegments(rawText: string): MineiqMessageSegment[] {
           : innerBody.trim()
         const nextIndex = closeInfo ? closeInfo.afterClose : text.length
 
-        const isExplicit = rawLang === 'mineiq-chart'
+        const isExplicit = EXPLICIT_CHART_FENCE_LANGS.has(rawLang)
         if (isExplicit || CHART_FENCE_LANGS.has(rawLang)) {
           const spec = parseMineiqChartSpec(combinedInner)
           if (spec) {

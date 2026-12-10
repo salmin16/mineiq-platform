@@ -375,4 +375,43 @@ describe('mineiq-chart schema validation, security and responsive rendering', ()
     )
     expect(screen.queryByRole('figure')).not.toBeInTheDocument()
   })
+
+  it('renders labels + series payloads even when type or title is omitted (fenced json, unlabeled fence, or standalone JSON) without falling through to a dark code block', () => {
+    const fencedJsonNoType = [
+      '```json',
+      '{',
+      '  "xLabel": "Year",',
+      '  "yLabel": "Kilograms (kg)",',
+      '  "labels": ["2019", "2020", "2021", "2022"],',
+      '  "series": [',
+      '    {"name": "Gold", "values": [48200, 51400, 55800, 58100]},',
+      '    {"name": "Tanzanite", "values": [2400, 2900, 3100, 3600]},',
+      '  ]',
+      '}',
+      '```',
+    ].join('\n')
+
+    const { container } = render(<StructuredReply text={fencedJsonNoType} />)
+
+    const fig = screen.getByRole('figure', {
+      name: 'Chart: Gold and Tanzanite',
+    })
+    expect(fig).toBeInTheDocument()
+    expect(fig.closest('pre')).toBeNull()
+    expect(fig.closest('code')).toBeNull()
+    expect(container.querySelectorAll('pre')).toHaveLength(0)
+
+    // Extracts unit from yLabel ("Kilograms (kg)" -> "kg") and displays axis labels + legend
+    expect(screen.getByText('Year')).toBeInTheDocument()
+    expect(screen.getByText('Kilograms (kg)')).toBeInTheDocument()
+    expect(screen.getByText('Gold')).toBeInTheDocument()
+    expect(screen.getByText('Tanzanite')).toBeInTheDocument()
+    expect(screen.getByText('Unit: kg')).toBeInTheDocument()
+
+    // Explicit responsive plot container height is applied
+    const plotContainer = fig.querySelector('svg')?.parentElement
+    expect(plotContainer?.className).toContain('h-64')
+    expect(plotContainer?.className).toContain('sm:h-72')
+    expect(plotContainer?.className).toContain('w-full')
+  })
 })
