@@ -77,6 +77,7 @@ import {
 } from '@/lib/shared-chats'
 import { SUPABASE_URL, getSupabaseFunctionHeaders } from '@/lib/supabase'
 import { buildWorkspaceGreeting } from '@/lib/workspace-greetings'
+import { acquireWorkspaceCloudSync } from '@/lib/workspace-cloud-sync'
 import {
   addLibraryAssets,
   consumeQueuedLibraryAsset,
@@ -384,6 +385,12 @@ export function WorkspacePage() {
     })
   }, [])
 
+  // Cross-device Supabase sync (initial fetch, one-time v1 migration, Realtime and visibilitychange)
+  useEffect(() => {
+    if (!user?.id) return
+    return acquireWorkspaceCloudSync(user.id)
+  }, [user?.id])
+
   // Abort any in-flight request, stop speech playback and revoke object URLs on unmount
   useEffect(() => {
     return () => {
@@ -460,7 +467,12 @@ export function WorkspacePage() {
       }
 
       if (parsed.length > 0) {
-        addLibraryAssets(parsed)
+        addLibraryAssets(
+          parsed,
+          activeSession
+            ? { sessionId: activeSession.id, sessionTitle: activeSession.title }
+            : undefined,
+        )
         setAttachments((prev) => {
           const combined = [...prev, ...parsed]
           const kept = combined.slice(0, MAX_ATTACHMENTS)
@@ -474,7 +486,7 @@ export function WorkspacePage() {
       }
       setIsParsingFiles(false)
     },
-    [attachments.length],
+    [attachments.length, activeSession],
   )
 
   const handleRemoveAttachment = (id: string) => {

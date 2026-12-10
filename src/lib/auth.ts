@@ -3,7 +3,50 @@ import { useSyncExternalStore } from 'react'
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '@/lib/supabase'
 
 export const AUTH_SESSION_STORAGE_KEY = 'mineiq.auth.session.v1'
-const AUTH_EVENT = 'mineiq:auth-session'
+export const AUTH_EVENT = 'mineiq:auth-session'
+
+const USER_SESSIONS_CACHE_PREFIX = 'mineiq.workspace.sessions.v2.'
+const USER_LIBRARY_CACHE_PREFIX = 'mineiq.workspace.library.v2.'
+const WORKSPACE_ACTIVE_SESSION_KEY = 'mineiq.workspace.activeSession.v1'
+const WORKSPACE_NEW_CHAT_COUNT_KEY = 'mineiq.workspace.newChatCount.v1'
+const WORKSPACE_USE_IN_CHAT_KEY = 'mineiq.workspace.useInChat.v1'
+
+export function clearUserScopedWorkspaceCaches(userId?: string | null): void {
+  if (typeof window === 'undefined') return
+  const cleanId = userId?.trim()
+  try {
+    if (cleanId) {
+      window.localStorage.removeItem(`${USER_SESSIONS_CACHE_PREFIX}${cleanId}`)
+      window.localStorage.removeItem(`${USER_LIBRARY_CACHE_PREFIX}${cleanId}`)
+    } else {
+      const keysToRemove: string[] = []
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i)
+        if (
+          key &&
+          (key.startsWith(USER_SESSIONS_CACHE_PREFIX) ||
+            key.startsWith(USER_LIBRARY_CACHE_PREFIX))
+        ) {
+          keysToRemove.push(key)
+        }
+      }
+      for (const key of keysToRemove) {
+        window.localStorage.removeItem(key)
+      }
+    }
+    window.localStorage.removeItem(WORKSPACE_ACTIVE_SESSION_KEY)
+  } catch {
+    // Ignore storage errors in restricted browsing modes
+  }
+
+  try {
+    window.sessionStorage.removeItem(WORKSPACE_ACTIVE_SESSION_KEY)
+    window.sessionStorage.removeItem(WORKSPACE_NEW_CHAT_COUNT_KEY)
+    window.sessionStorage.removeItem(WORKSPACE_USE_IN_CHAT_KEY)
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
 
 export interface AuthUserMetadata {
   full_name?: string
@@ -390,6 +433,7 @@ export async function signInWithPassword(params: {
 
 export async function signOut(): Promise<void> {
   const current = loadAuthSession()
+  clearUserScopedWorkspaceCaches(current?.user?.id)
   saveAuthSession(null)
 
   if (current?.access_token && SUPABASE_PUBLISHABLE_KEY) {

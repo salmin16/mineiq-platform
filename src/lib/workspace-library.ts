@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
+import { AUTH_EVENT, AUTH_SESSION_STORAGE_KEY, loadAuthSession } from '@/lib/auth'
 import {
   isSafeImagePreviewSrc,
   sanitizeAttachmentName,
@@ -8,11 +9,35 @@ import {
 import type { AttachmentKind } from '@/lib/workspace-sessions'
 
 export const LIBRARY_STORAGE_KEY = 'mineiq.workspace.library.v1'
+export const LIBRARY_STORAGE_PREFIX = 'mineiq.workspace.library.v2.'
 export const LIBRARY_USE_IN_CHAT_KEY = 'mineiq.workspace.useInChat.v1'
 
 const LIBRARY_EVENT = 'mineiq:workspace-library'
 const MAX_LIBRARY_ITEMS = 40
 const MAX_LIBRARY_EXTRACTED_CHARS = 12_000
+
+export function getUserLibraryStorageKey(userId?: string | null): string {
+  const clean = userId?.trim()
+  return clean ? `${LIBRARY_STORAGE_PREFIX}${clean}` : LIBRARY_STORAGE_KEY
+}
+
+function resolveLibraryStorageKey(explicitUserId?: string | null): string {
+  if (explicitUserId !== undefined) {
+    return getUserLibraryStorageKey(explicitUserId)
+  }
+  return getUserLibraryStorageKey(loadAuthSession()?.user?.id)
+}
+
+export interface LibraryCloudHooks {
+  onAdd?: (assets: LibraryAsset[]) => void
+  onRemove?: (id: string) => void
+}
+
+let libraryCloudHooks: LibraryCloudHooks = {}
+
+export function registerLibraryCloudHooks(hooks: LibraryCloudHooks): void {
+  libraryCloudHooks = hooks
+}
 
 export interface LibraryAsset {
   id: string
@@ -72,10 +97,10 @@ function sanitizeAssetForStorage(asset: LibraryAsset): LibraryAsset {
   }
 }
 
-export function loadLibraryAssets(): LibraryAsset[] {
+function loadLibraryAssetsFromKey(storageKey: string): LibraryAsset[] {
   if (typeof window === 'undefined') return []
   try {
-    const raw = window.localStorage.getItem(LIBRARY_STORAGE_KEY)
+    const raw = window.localStorage.getItem(storageKey)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -88,6 +113,23 @@ export function loadLibraryAssets(): LibraryAsset[] {
   }
 }
 
+export function loadLibraryAssets(userId?: string | null): LibraryAsset[] {
+  return loadLibraryAssetsFromKey(resolveLibraryStorageKey(userId))
+}
+
+export function loadLegacyV1LibraryAssets(): LibraryAsset[] {
+  return loadLibraryAssetsFromKey(LIBRARY_STORAGE_KEY)
+}
+
+export function clearLegacyV1LibraryAssets(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(LIBRARY_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function emitLibraryChange(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(LIBRARY_EVENT))
@@ -97,8 +139,12 @@ function emitLibraryChange(): void {
 /**
  * Persists library assets with progressive compaction if localStorage hits QuotaExceededError.
  */
-export function saveLibraryAssets(assets: LibraryAsset[]): void {
+export function saveLibraryAssets(
+  assets: LibraryAsset[],
+  userId?: string | null,
+): void {
   if (typeof window === 'undefined') return
+  const storageKey = resolveLibraryStorageKey(userId)
   const normalized = [...assets]
     .map(sanitizeAssetForStorage)
     .sort((a, b) => b.uploadedAt - a.uploadedAt)
@@ -106,7 +152,7 @@ export function saveLibraryAssets(assets: LibraryAsset[]): void {
 
   const tryWrite = (items: LibraryAsset[]): boolean => {
     try {
-      window.localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(items))
+      window.localStorage.setItem(storageKey, JSON.stringify(items))
       return true
     } catch {
       return false
@@ -137,29 +183,53 @@ export function saveLibraryAssets(assets: LibraryAsset[]): void {
   tryWrite(tier2)
 }
 
+export function clearUserWorkspaceLibraryCache(userId?: string | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (userId?.trim()) {
+      window.localStorage.removeItem(getUserLibraryStorageKey(userId))
+    } else {
+      window.localStorage.removeItem(resolveLibraryStorageKey())
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  emitLibraryChange()
+}
+
+export function replaceWorkspaceLibraryFromCloud(
+  assets: LibraryAsset[],
+  userId?: string | null,
+): void {
+  saveLibraryAssets(assets, userId)
+  emitLibraryChange()
+}
+
 export function addLibraryAssets(
   attachments: readonly PendingAttachment[],
-  meta?: { sessionId?: string; sessionTitle?: string },
-): void {
-  if (attachments.length === 0) return
+  meta?: { sessionId?: string; sessionTitle?: string; skipCloudSync?: boolean },
+): LibraryAsset[] {
+  if (attachments.length === 0) return []
   const existing = loadLibraryAssets()
   const now = Date.now()
 
-  const additions: LibraryAsset[] = attachments.map((att, idx) => ({
-    id: att.id,
-    name: sanitizeAttachmentName(att.name),
-    size: att.size,
-    mimeType: att.mimeType,
-    kind: att.kind,
-    uploadedAt: now + idx,
-    thumbnailDataUrl: isSafeImagePreviewSrc(att.thumbnailDataUrl)
-      ? att.thumbnailDataUrl
-      : undefined,
-    previewExcerpt: att.previewExcerpt,
-    extractedText: att.extractedText?.slice(0, MAX_LIBRARY_EXTRACTED_CHARS),
-    sessionId: meta?.sessionId,
-    sessionTitle: meta?.sessionTitle,
-  }))
+  const additions: LibraryAsset[] = attachments.map((att, idx) =>
+    sanitizeAssetForStorage({
+      id: att.id,
+      name: sanitizeAttachmentName(att.name),
+      size: att.size,
+      mimeType: att.mimeType,
+      kind: att.kind,
+      uploadedAt: now + idx,
+      thumbnailDataUrl: isSafeImagePreviewSrc(att.thumbnailDataUrl)
+        ? att.thumbnailDataUrl
+        : undefined,
+      previewExcerpt: att.previewExcerpt,
+      extractedText: att.extractedText?.slice(0, MAX_LIBRARY_EXTRACTED_CHARS),
+      sessionId: meta?.sessionId,
+      sessionTitle: meta?.sessionTitle,
+    }),
+  )
 
   const additionIds = new Set(additions.map((a) => a.id))
   const merged = [
@@ -168,12 +238,22 @@ export function addLibraryAssets(
   ]
   saveLibraryAssets(merged)
   emitLibraryChange()
+  if (!meta?.skipCloudSync) {
+    libraryCloudHooks.onAdd?.(additions)
+  }
+  return additions
 }
 
-export function removeLibraryAsset(id: string): void {
+export function removeLibraryAsset(
+  id: string,
+  options?: { skipCloudSync?: boolean },
+): void {
   const existing = loadLibraryAssets()
   saveLibraryAssets(existing.filter((item) => item.id !== id))
   emitLibraryChange()
+  if (!options?.skipCloudSync) {
+    libraryCloudHooks.onRemove?.(id)
+  }
 }
 
 export function findLibraryAssetById(id: string): LibraryAsset | null {
@@ -272,20 +352,23 @@ export function libraryAssetToPendingAttachment(
 /* -------------------------------------------------------------------------- */
 
 const SERVER_LIBRARY: LibraryAsset[] = []
+let cachedLibraryKey: string | undefined = undefined
 let cachedRawLibrary: string | null | undefined = undefined
 let cachedLibrary: LibraryAsset[] = SERVER_LIBRARY
 
 function getClientLibrarySnapshot(): LibraryAsset[] {
   if (typeof window === 'undefined') return SERVER_LIBRARY
+  const storageKey = resolveLibraryStorageKey()
   let raw: string | null
   try {
-    raw = window.localStorage.getItem(LIBRARY_STORAGE_KEY)
+    raw = window.localStorage.getItem(storageKey)
   } catch {
     return SERVER_LIBRARY
   }
-  if (raw !== cachedRawLibrary) {
+  if (storageKey !== cachedLibraryKey || raw !== cachedRawLibrary) {
+    cachedLibraryKey = storageKey
     cachedRawLibrary = raw
-    cachedLibrary = loadLibraryAssets()
+    cachedLibrary = loadLibraryAssetsFromKey(storageKey)
   }
   return cachedLibrary
 }
@@ -293,14 +376,21 @@ function getClientLibrarySnapshot(): LibraryAsset[] {
 function subscribeLibrary(onChange: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
   const onStorage = (e: StorageEvent) => {
-    if (e.key === null || e.key === LIBRARY_STORAGE_KEY) {
+    if (
+      e.key === null ||
+      e.key === LIBRARY_STORAGE_KEY ||
+      e.key.startsWith(LIBRARY_STORAGE_PREFIX) ||
+      e.key === AUTH_SESSION_STORAGE_KEY
+    ) {
       onChange()
     }
   }
   window.addEventListener(LIBRARY_EVENT, onChange)
+  window.addEventListener(AUTH_EVENT, onChange)
   window.addEventListener('storage', onStorage)
   return () => {
     window.removeEventListener(LIBRARY_EVENT, onChange)
+    window.removeEventListener(AUTH_EVENT, onChange)
     window.removeEventListener('storage', onStorage)
   }
 }

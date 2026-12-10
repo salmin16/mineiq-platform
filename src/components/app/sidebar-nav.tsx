@@ -43,8 +43,13 @@ import {
   sharePublicLinkViaNativeBrowser,
   syncSharedChatToSupabase,
 } from '@/lib/shared-chats'
-import { useWorkspaceLibrary } from '@/lib/workspace-library'
+import { stopWorkspaceCloudSync } from '@/lib/workspace-cloud-sync'
 import {
+  clearUserWorkspaceLibraryCache,
+  useWorkspaceLibrary,
+} from '@/lib/workspace-library'
+import {
+  clearUserWorkspaceSessionsCache,
   deleteWorkspaceSession,
   renameWorkspaceSession,
   resetNewChatGreetingCounter,
@@ -229,8 +234,12 @@ export function SidebarNav({
   const handleSignOut = async () => {
     if (signingOut) return
     setSigningOut(true)
+    const currentUserId = user?.id
     try {
+      stopWorkspaceCloudSync()
       await signOut()
+      clearUserWorkspaceSessionsCache(currentUserId)
+      clearUserWorkspaceLibraryCache(currentUserId)
       setActiveWorkspaceSessionId(null)
       resetNewChatGreetingCounter()
       toast.success('Signed out')

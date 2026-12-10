@@ -35,6 +35,7 @@ import {
   sanitizeRedirectPath,
   useAuth,
 } from '@/lib/auth'
+import { acquireWorkspaceCloudSync } from '@/lib/workspace-cloud-sync'
 import { useWorkspaceSessions } from '@/lib/workspace-sessions'
 import { cn } from '@/lib/utils'
 
@@ -60,7 +61,7 @@ export function AppLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const searchStr = useRouterState({ select: (s) => s.location.searchStr })
   const navigate = useNavigate()
-  const { isAuthenticated, ready } = useAuth()
+  const { isAuthenticated, ready, user } = useAuth()
   const { sessions, activeSessionId } = useWorkspaceSessions()
 
   const safeTarget = sanitizeRedirectPath(`${pathname}${searchStr || ''}`)
@@ -70,6 +71,12 @@ export function AppLayout() {
     if (!ready || !isAuthenticated) return
     void refreshSessionIfNeeded()
   }, [ready, isAuthenticated])
+
+  // Real-time cross-device sync for Recents and Library when authenticated
+  useEffect(() => {
+    if (!ready || !isAuthenticated || !user?.id) return
+    return acquireWorkspaceCloudSync(user.id)
+  }, [ready, isAuthenticated, user?.id])
 
   // Protect /app and all nested routes when unauthenticated
   useEffect(() => {

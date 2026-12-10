@@ -22,12 +22,14 @@ import {
   LIBRARY_STORAGE_KEY,
   LIBRARY_USE_IN_CHAT_KEY,
   addLibraryAssets,
+  getUserLibraryStorageKey,
 } from '@/lib/workspace-library'
 import {
   ACTIVE_SESSION_STORAGE_KEY,
   DEFAULT_WORKSPACE_CONTEXT,
   NEW_CHAT_COUNT_STORAGE_KEY,
   SESSIONS_STORAGE_KEY,
+  getUserSessionsStorageKey,
   saveSessions,
 } from '@/lib/workspace-sessions'
 import {
@@ -135,12 +137,14 @@ function renderApp(initialEntry = '/app/workspace') {
 describe('Auth guard, minimalist auth views, Recents actions and adaptive Intelligence Workspace', () => {
   beforeEach(() => {
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
+    window.localStorage.removeItem(getUserSessionsStorageKey(TEST_SESSION.user.id))
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
     window.localStorage.removeItem(LIBRARY_STORAGE_KEY)
+    window.localStorage.removeItem(getUserLibraryStorageKey(TEST_SESSION.user.id))
     window.sessionStorage.removeItem(LIBRARY_USE_IN_CHAT_KEY)
     window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
@@ -149,12 +153,14 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
   afterEach(() => {
     vi.restoreAllMocks()
     window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
+    window.localStorage.removeItem(getUserSessionsStorageKey(TEST_SESSION.user.id))
     window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY)
     window.localStorage.removeItem(SHARE_FOOTPRINT_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_CHATS_STORAGE_KEY)
     window.localStorage.removeItem(SHARED_SESSION_MAP_KEY)
     window.localStorage.removeItem(LIBRARY_STORAGE_KEY)
+    window.localStorage.removeItem(getUserLibraryStorageKey(TEST_SESSION.user.id))
     window.sessionStorage.removeItem(LIBRARY_USE_IN_CHAT_KEY)
     window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY)
     window.sessionStorage.removeItem(NEW_CHAT_COUNT_STORAGE_KEY)
@@ -846,9 +852,11 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     expect(sent.prompt).toBe('Updated powder factor for 115 mm emulsion holes')
     expect(sent.history).toBeUndefined()
 
-    // Persisted updated session in localStorage contains only the edited turn + fresh reply
+    // Persisted updated session in user-scoped localStorage contains only the edited turn + fresh reply
     const stored = JSON.parse(
-      window.localStorage.getItem(SESSIONS_STORAGE_KEY) || '[]',
+      window.localStorage.getItem(
+        getUserSessionsStorageKey(TEST_SESSION.user.id),
+      ) || '[]',
     )
     expect(stored[0].messages).toHaveLength(2)
     expect(stored[0].messages[0].content).toBe(
@@ -1522,8 +1530,10 @@ describe('Auth guard, minimalist auth views, Recents actions and adaptive Intell
     const firstBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
     expect(firstBody.environment).toBe('academy')
 
-    // Verify persisted session in localStorage stores 'academy'
-    const storedRaw = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
+    // Verify persisted session in user-scoped localStorage stores 'academy'
+    const storedRaw = window.localStorage.getItem(
+      getUserSessionsStorageKey(TEST_SESSION.user.id),
+    )
     expect(storedRaw).toBeTruthy()
     const storedSessions = JSON.parse(storedRaw!) as Array<{
       id: string

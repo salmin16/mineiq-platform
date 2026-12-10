@@ -1,10 +1,36 @@
 import { useSyncExternalStore } from 'react'
 
+import { AUTH_EVENT, AUTH_SESSION_STORAGE_KEY, loadAuthSession } from '@/lib/auth'
+
 export const SESSIONS_STORAGE_KEY = 'mineiq.workspace.sessions.v1'
+export const SESSIONS_STORAGE_PREFIX = 'mineiq.workspace.sessions.v2.'
 export const ACTIVE_SESSION_STORAGE_KEY = 'mineiq.workspace.activeSession.v1'
 export const NEW_CHAT_COUNT_STORAGE_KEY = 'mineiq.workspace.newChatCount.v1'
 
 const SESSIONS_EVENT = 'mineiq:workspace-sessions'
+
+export function getUserSessionsStorageKey(userId?: string | null): string {
+  const clean = userId?.trim()
+  return clean ? `${SESSIONS_STORAGE_PREFIX}${clean}` : SESSIONS_STORAGE_KEY
+}
+
+function resolveSessionsStorageKey(explicitUserId?: string | null): string {
+  if (explicitUserId !== undefined) {
+    return getUserSessionsStorageKey(explicitUserId)
+  }
+  return getUserSessionsStorageKey(loadAuthSession()?.user?.id)
+}
+
+export interface SessionCloudHooks {
+  onUpsert?: (session: ConversationSession) => void
+  onDelete?: (id: string) => void
+}
+
+let sessionCloudHooks: SessionCloudHooks = {}
+
+export function registerSessionCloudHooks(hooks: SessionCloudHooks): void {
+  sessionCloudHooks = hooks
+}
 
 export const EXPERIENCE_LEVELS = [
   'Beginner',
@@ -156,10 +182,10 @@ export function sortSessions(
   })
 }
 
-export function loadSessions(): ConversationSession[] {
+function loadSessionsFromKey(storageKey: string): ConversationSession[] {
   if (typeof window === 'undefined') return []
   try {
-    const raw = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
+    const raw = window.localStorage.getItem(storageKey)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -169,11 +195,32 @@ export function loadSessions(): ConversationSession[] {
   }
 }
 
-export function saveSessions(sessions: ConversationSession[]): void {
+export function loadSessions(userId?: string | null): ConversationSession[] {
+  return loadSessionsFromKey(resolveSessionsStorageKey(userId))
+}
+
+export function loadLegacyV1Sessions(): ConversationSession[] {
+  return loadSessionsFromKey(SESSIONS_STORAGE_KEY)
+}
+
+export function clearLegacyV1Sessions(): void {
   if (typeof window === 'undefined') return
+  try {
+    window.localStorage.removeItem(SESSIONS_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function saveSessions(
+  sessions: ConversationSession[],
+  userId?: string | null,
+): void {
+  if (typeof window === 'undefined') return
+  const storageKey = resolveSessionsStorageKey(userId)
   const trimmed = sortSessions(sessions).slice(0, MAX_SESSIONS)
   try {
-    window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(trimmed))
+    window.localStorage.setItem(storageKey, JSON.stringify(trimmed))
   } catch {
     // If large base64 generated images or thumbnails exceed localStorage quota, persist text/metadata safely
     try {
@@ -188,11 +235,38 @@ export function saveSessions(sessions: ConversationSession[]): void {
           })),
         })),
       }))
-      window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(compact))
+      window.localStorage.setItem(storageKey, JSON.stringify(compact))
     } catch {
       // Ignore storage quota or private-browsing write errors
     }
   }
+}
+
+export function clearUserWorkspaceSessionsCache(userId?: string | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (userId?.trim()) {
+      window.localStorage.removeItem(getUserSessionsStorageKey(userId))
+    } else {
+      window.localStorage.removeItem(resolveSessionsStorageKey())
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  saveActiveSessionId(null)
+  emitStoreChange()
+}
+
+export function replaceWorkspaceSessionsFromCloud(
+  sessions: ConversationSession[],
+  userId?: string | null,
+): void {
+  saveSessions(sessions, userId)
+  const activeId = loadActiveSessionId()
+  if (activeId && !sessions.some((s) => s.id === activeId)) {
+    saveActiveSessionId(null)
+  }
+  emitStoreChange()
 }
 
 export function loadActiveSessionId(): string | null {
@@ -259,6 +333,7 @@ const SERVER_SNAPSHOT: StoreSnapshot = {
   newChatCount: 0,
 }
 
+let cachedStorageKey: string | undefined = undefined
 let cachedRawSessions: string | null | undefined = undefined
 let cachedRawActive: string | null | undefined = undefined
 let cachedRawNewChatCount: string | null | undefined = undefined
@@ -272,11 +347,12 @@ function emitStoreChange(): void {
 
 function getClientSnapshot(): StoreSnapshot {
   if (typeof window === 'undefined') return SERVER_SNAPSHOT
+  const storageKey = resolveSessionsStorageKey()
   let rawSessions: string | null
   let rawActive: string | null
   let rawNewChatCount: string | null
   try {
-    rawSessions = window.localStorage.getItem(SESSIONS_STORAGE_KEY)
+    rawSessions = window.localStorage.getItem(storageKey)
     rawActive = window.sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY)
     rawNewChatCount = window.sessionStorage.getItem(NEW_CHAT_COUNT_STORAGE_KEY)
   } catch {
@@ -284,14 +360,16 @@ function getClientSnapshot(): StoreSnapshot {
   }
 
   if (
+    storageKey !== cachedStorageKey ||
     rawSessions !== cachedRawSessions ||
     rawActive !== cachedRawActive ||
     rawNewChatCount !== cachedRawNewChatCount
   ) {
+    cachedStorageKey = storageKey
     cachedRawSessions = rawSessions
     cachedRawActive = rawActive
     cachedRawNewChatCount = rawNewChatCount
-    const sessions = loadSessions()
+    const sessions = loadSessionsFromKey(storageKey)
     const activeExists = rawActive
       ? sessions.some((s) => s.id === rawActive)
       : false
@@ -312,22 +390,29 @@ function subscribeStore(onChange: () => void): () => void {
     if (
       e.key === null ||
       e.key === SESSIONS_STORAGE_KEY ||
-      e.key === ACTIVE_SESSION_STORAGE_KEY
+      e.key.startsWith(SESSIONS_STORAGE_PREFIX) ||
+      e.key === ACTIVE_SESSION_STORAGE_KEY ||
+      e.key === AUTH_SESSION_STORAGE_KEY
     ) {
       onChange()
     }
   }
   window.addEventListener(SESSIONS_EVENT, onChange)
+  window.addEventListener(AUTH_EVENT, onChange)
   window.addEventListener('storage', onStorage)
   return () => {
     window.removeEventListener(SESSIONS_EVENT, onChange)
+    window.removeEventListener(AUTH_EVENT, onChange)
     window.removeEventListener('storage', onStorage)
   }
 }
 
 const noopSubscribe = () => () => {}
 
-export function upsertWorkspaceSession(session: ConversationSession): void {
+export function upsertWorkspaceSession(
+  session: ConversationSession,
+  options?: { skipCloudSync?: boolean },
+): void {
   const existing = loadSessions()
   const prev = existing.find((s) => s.id === session.id)
   const merged: ConversationSession = prev
@@ -340,28 +425,42 @@ export function upsertWorkspaceSession(session: ConversationSession): void {
   const filtered = existing.filter((s) => s.id !== session.id)
   saveSessions([merged, ...filtered])
   emitStoreChange()
+  if (!options?.skipCloudSync) {
+    sessionCloudHooks.onUpsert?.(merged)
+  }
 }
 
-export function togglePinWorkspaceSession(id: string): boolean {
+export function togglePinWorkspaceSession(
+  id: string,
+  options?: { skipCloudSync?: boolean },
+): boolean {
   const existing = loadSessions()
   let nextPinned = false
+  let changedSession: ConversationSession | null = null
   const updated = existing.map((session) => {
     if (session.id !== id) return session
     nextPinned = !session.pinned
-    return {
+    const now = Date.now()
+    changedSession = {
       ...session,
       pinned: nextPinned,
-      pinnedAt: nextPinned ? Date.now() : undefined,
+      pinnedAt: nextPinned ? now : undefined,
+      updatedAt: Math.max(session.updatedAt, now),
     }
+    return changedSession
   })
   saveSessions(updated)
   emitStoreChange()
+  if (!options?.skipCloudSync && changedSession) {
+    sessionCloudHooks.onUpsert?.(changedSession)
+  }
   return nextPinned
 }
 
 export function renameWorkspaceSession(
   id: string,
   nextTitle: string,
+  options?: { skipCloudSync?: boolean },
 ): ConversationSession | null {
   const cleaned = nextTitle.replace(/\s+/g, ' ').trim().slice(0, 120)
   if (!cleaned) return null
@@ -369,25 +468,36 @@ export function renameWorkspaceSession(
   let renamed: ConversationSession | null = null
   const updated = existing.map((session) => {
     if (session.id !== id) return session
+    const now = Date.now()
     renamed = {
       ...session,
       title: cleaned,
+      updatedAt: Math.max(session.updatedAt, now),
     }
     return renamed
   })
   if (!renamed) return null
   saveSessions(updated)
   emitStoreChange()
+  if (!options?.skipCloudSync) {
+    sessionCloudHooks.onUpsert?.(renamed)
+  }
   return renamed
 }
 
-export function deleteWorkspaceSession(id: string): void {
+export function deleteWorkspaceSession(
+  id: string,
+  options?: { skipCloudSync?: boolean },
+): void {
   const existing = loadSessions()
   saveSessions(existing.filter((s) => s.id !== id))
   if (loadActiveSessionId() === id) {
     saveActiveSessionId(null)
   }
   emitStoreChange()
+  if (!options?.skipCloudSync) {
+    sessionCloudHooks.onDelete?.(id)
+  }
 }
 
 export function setActiveWorkspaceSessionId(id: string | null): void {
